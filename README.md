@@ -37,6 +37,10 @@ unknown top-level paths ──▶ research (LLM) ──▶ suggestion + warning 
 - **Gates are directory-level**, not single-file — because real junk is thousands of
   small files.
 - **Push never `--force`s.** A diverged remote keeps your local commit and asks for a human.
+- **Push allowlist.** Set `push_allowed_hosts` and sac refuses to push anywhere else — a
+  secret-bearing config repo can't be pushed to the wrong remote.
+- **Provenance.** Every autocommit carries an `auto(sac): ` subject prefix and an
+  `Auto-committed-by:` trailer, so it's never mistaken for a human commit in `git log`.
 
 ## The six gates
 
