@@ -1,0 +1,67 @@
+"""Unknown-path research (LLM intervention point #2).
+
+When gate 3 excludes an unfamiliar top-level path, we *optionally* ask a research
+provider what it is and whether to track/ignore it. The result is recorded as a
+**suggestion + warning only** — the engine never auto-edits ``.gitignore`` or the
+known-paths file. LLM judgement flip-flops; auto-applying it would pollute history
+or silently start tracking junk. A human (or an explicit confirm step) lands it.
+
+This step runs AFTER gating, on paths already excluded this round, so it can never
+block or delay a commit.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+from . import _io, state
+from .providers.base import Decision, ResearchProvider
+
+
+def research_unknown(
+    repo: str,
+    name: str,
+    path: str,
+    provider: ResearchProvider,
+    *,
+    size: int,
+    count: int,
+    timeout: int = 120,
+    dry_run: bool = False,
+    skip_on_dry_run: bool = True,
+) -> Decision:
+    """Investigate one unfamiliar path, append a research-log block, return the suggestion."""
+    if dry_run and skip_on_dry_run:
+        _io.log(f"[{name}] dry-run: skipping research for '{path}'")
+        return None
+
+    now = datetime.now()
+    decision, detail = provider.research(repo, path, timeout=timeout)
+    suggestion = {"track": "**track**", "ignore": "**ignore**"}.get(decision, "**undetermined**")
+    block = (
+        f"\n## {now.strftime('%Y-%m-%d %H:%M:%S')}  unknown top-level path: `{path}`\n"
+        f"- size: {size / 1024 / 1024:.2f} MB / {count} files\n"
+        f"- suggestion: {suggestion}\n"
+        "<details><summary>research detail</summary>\n\n```\n"
+        f"{detail[:4000]}\n"
+        "```\n</details>\n"
+    )
+    log_path = state.append_research(name, block, now)
+    _io.log(
+        f"[{name}] gate 3: unknown path '{path}' ({size / 1024 / 1024:.1f} MB / {count} files) "
+        f"→ excluded this round; research suggests {suggestion.strip('*')}; logged to {log_path}",
+        "warn",
+    )
+    return decision
+
+
+def warn_unknown(name: str, path: str, size: int, count: int) -> None:
+    """Gate-3 warning when research is disabled — still surfaces the excluded path."""
+    _io.log(
+        f"[{name}] gate 3: unknown path '{path}' "
+        f"({size / 1024 / 1024:.1f} MB / {count} files) → excluded this round (research off)",
+        "warn",
+    )
+
+
+__all__ = ["research_unknown", "warn_unknown"]

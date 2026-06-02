@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Virtualenvs (uv)
+.venv/
+venv/
+
+# Local engine state / secrets — never commit
+*.local.json
+.smart-autocommit.local.json
+
+# Editor / OS
+.DS_Store
+*.swp
+.idea/
+.vscode/
