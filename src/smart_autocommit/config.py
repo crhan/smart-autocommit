@@ -33,8 +33,17 @@ BUILT_IN_DEFAULTS: dict = {
     "branch": "main",
     "enabled": True,
     "push": True,
+    # Safety allowlist: if non-empty, sac refuses to push unless the remote's host
+    # is one of these (keeps secret-bearing config repos off the wrong remote).
+    "push_allowed_hosts": [],
     "gates": {"max_dir_size_mb": 5, "max_dir_files": 200, "max_deletes": 20, "denylist": []},
-    "message": {"enabled": True, "language": "en", "prompt": None, "timeout": 45, "provider": None},
+    "message": {
+        "enabled": True, "language": "en", "prompt": None, "timeout": 45, "provider": None,
+        # Provenance so an autocommit is distinguishable from a human commit:
+        # `prefix` lands on the subject (visible in `git log --oneline`); `trailer`
+        # adds an `Auto-committed-by:` line with engine version + host.
+        "prefix": "auto(sac): ", "trailer": True,
+    },
     "research": {"enabled": True, "timeout": 120, "skip_on_dry_run": True, "provider": None},
 }
 
@@ -48,11 +57,14 @@ class RepoSettings:
     branch: str
     enabled: bool
     push: bool
+    push_allowed_hosts: tuple[str, ...]
     gates: GateConfig
     message_enabled: bool
     message_language: str
     message_prompt: str | None
     message_timeout: int
+    message_prefix: str
+    message_trailer: bool
     message_provider: dict | None
     research_enabled: bool
     research_timeout: int
@@ -136,11 +148,14 @@ class Config:
             branch=merged.get("branch", "main"),
             enabled=bool(merged.get("enabled", True)),
             push=bool(merged.get("push", True)),
+            push_allowed_hosts=tuple(merged.get("push_allowed_hosts", []) or ()),
             gates=gates,
             message_enabled=bool(msg.get("enabled", True)),
             message_language=msg.get("language", "en"),
             message_prompt=msg.get("prompt"),
             message_timeout=int(msg.get("timeout", 45)),
+            message_prefix=msg.get("prefix", ""),
+            message_trailer=bool(msg.get("trailer", False)),
             message_provider=self._resolve_provider(msg.get("provider"), default_env=True),
             research_enabled=bool(res.get("enabled", True)),
             research_timeout=int(res.get("timeout", 120)),

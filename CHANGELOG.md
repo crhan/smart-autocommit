@@ -6,6 +6,22 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **Commit provenance** so an autocommit is distinguishable from a human commit:
+  `message.prefix` (default `auto(sac): `, lands on the subject — visible in
+  `git log --oneline`) and `message.trailer` (default on — appends an
+  `Auto-committed-by: smart-autocommit v<version> (<host>)` line).
+- **Push allowlist** `push_allowed_hosts`: if set, sac refuses to push unless the
+  remote's host matches, keeping secret-bearing config repos off the wrong remote
+  (records `pushed: "blocked"`, keeps the local commit).
+
+### Changed
+- Routine by-design gate skips (unknown-path exclusion, oversized) now log at `info`
+  rather than `warn`, so an unattended `sac --quiet` run only surfaces situations that
+  need a human (bulk-delete abort, push failure, a new sensitive file, errors). The
+  degraded message tier is now `snapshot <timestamp>` (the provenance prefix carries
+  the "auto" marker, so the core message no longer needs an `auto:` of its own).
+
 ## [0.1.0] - 2026-06-02
 
 First open-source release — a from-scratch, tested rewrite of the single-file prototype.

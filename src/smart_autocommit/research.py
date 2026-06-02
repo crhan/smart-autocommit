@@ -52,20 +52,20 @@ def research_unknown(
         "```\n</details>\n"
     )
     log_path = state.append_research(state_key or name, block, now)
+    # Routine by-design exclusion → info (the suggestion is recorded to the research
+    # log file for audit; sac never edits rules itself). Not a stop-the-world signal.
     _io.log(
         f"[{name}] gate 3: unknown path '{path}' ({size / 1024 / 1024:.1f} MB / {count} files) "
-        f"→ excluded this round; research suggests {suggestion.strip('*')}; logged to {log_path}",
-        "warn",
+        f"→ excluded this round; research suggests {suggestion.strip('*')}; logged to {log_path}"
     )
     return decision
 
 
 def warn_unknown(name: str, path: str, size: int, count: int) -> None:
-    """Gate-3 warning when research is disabled — still surfaces the excluded path."""
+    """Gate-3 note when research is disabled — surfaces the excluded path at info level."""
     _io.log(
         f"[{name}] gate 3: unknown path '{path}' "
-        f"({size / 1024 / 1024:.1f} MB / {count} files) → excluded this round (research off)",
-        "warn",
+        f"({size / 1024 / 1024:.1f} MB / {count} files) → excluded this round (research off)"
     )
 
 

@@ -129,11 +129,40 @@ def top_segment(rel_path: str) -> str:
     return rel_path.strip().rstrip("/").split("/", 1)[0]
 
 
+# ── remote host (for the push allowlist) ─────────────────────────────────────
+def remote_host(repo: str | Path, remote: str) -> str | None:
+    """Host of a remote's URL, or None if it can't be determined."""
+    url = git(repo, "remote", "get-url", remote, check=False)
+    return parse_host(url)
+
+
+def parse_host(url: str) -> str | None:
+    """Extract the host from any git remote URL form.
+
+    Handles ``ssh://git@host:port/path``, scp-like ``git@host:path``,
+    ``https://host/path``, ``git://host/path``, and bare local paths (→ None).
+    """
+    url = url.strip()
+    if not url:
+        return None
+    if "://" in url:  # scheme://[user@]host[:port]/path
+        rest = url.split("://", 1)[1]
+        authority = rest.split("/", 1)[0]
+        if "@" in authority:
+            authority = authority.split("@", 1)[1]
+        return authority.split(":", 1)[0] or None
+    if "@" in url and ":" in url:  # scp-like git@host:path
+        authority = url.split("@", 1)[1]
+        return authority.split(":", 1)[0] or None
+    return None  # local path / unrecognised
+
+
 # ── push outcome classification ──────────────────────────────────────────────
 PUSH_OK = "ok"
 PUSH_DIVERGED = "diverged"  # remote moved ahead — human merge/pull, NEVER --force
 PUSH_REJECTED = "rejected"  # server hook / branch-protection / permission — pull won't help
 PUSH_UNREACHABLE = "unreachable"  # network/remote down — retry next run
+PUSH_BLOCKED = "blocked"  # remote host not in the configured push allowlist
 
 
 def classify_push(returncode: int, stderr: str) -> str:
@@ -176,10 +205,13 @@ __all__ = [
     "staged_stat",
     "has_staged_changes",
     "top_segment",
+    "remote_host",
+    "parse_host",
     "classify_push",
     "push",
     "PUSH_OK",
     "PUSH_DIVERGED",
     "PUSH_REJECTED",
     "PUSH_UNREACHABLE",
+    "PUSH_BLOCKED",
 ]

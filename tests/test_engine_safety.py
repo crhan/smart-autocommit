@@ -118,6 +118,19 @@ def test_basename_collision_distinct_state_keys(tmp_path):
     assert sa.state_key != sb.state_key  # no lock/known-paths collision
 
 
+def test_push_allowlist_blocks_disallowed_host(tmp_path):
+    """A remote whose host is not in push_allowed_hosts is refused; commit kept local."""
+    repo = init_repo(tmp_path / "r")
+    write(repo, "a.txt", "1\n")
+    commit_all(repo)
+    _git(repo, "remote", "add", "origin", str(tmp_path / "elsewhere.git"))  # local path → host None
+    write(repo, "a.txt", "2\n")
+    settings = build_settings(repo, "blocked", push=True, push_allowed_hosts=["git.crhan.com"])
+    result = process_repo(settings, dry_run=False)
+    assert result.committed is True  # commit still made locally
+    assert result.pushed == "blocked"  # push refused by the allowlist
+
+
 def test_registered_repo_keeps_name_as_state_key(tmp_path):
     """Backward compat: a registered repo's state key stays its name (existing known/<name>.txt)."""
     repo = init_repo(tmp_path / "r")

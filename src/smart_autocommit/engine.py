@@ -113,7 +113,7 @@ def process_repo(settings: RepoSettings, *, dry_run: bool) -> RepoResult:
             elif decision.gate == GATE_NESTED:
                 _io.log(f"[{name}] gate 2: skipped nested repo '{decision.entry}'")
             elif decision.gate == GATE_OVERSIZED:
-                _io.log(f"[{name}] gate 4: skipped oversized '{decision.entry}' ({decision.reason})", "warn")
+                _io.log(f"[{name}] gate 4: skipped oversized '{decision.entry}' ({decision.reason})")
             elif decision.gate == GATE_DENYLIST:
                 _io.log(f"[{name}] gate 1: denylisted '{decision.entry}'")
 
@@ -129,7 +129,7 @@ def process_repo(settings: RepoSettings, *, dry_run: bool) -> RepoResult:
         for seg in sorted(intruder_tops):
             res.skipped.setdefault(GATE_UNKNOWN, []).append(seg)
             unknown_tops.setdefault(seg, seg)
-            _io.log(f"[{name}] gate 3: pre-staged unknown top '{seg}' will NOT be committed", "warn")
+            _io.log(f"[{name}] gate 3: pre-staged unknown top '{seg}' will NOT be committed")
 
         # 4) Gate 6 — bulk-delete interception (over the set we would commit).
         over = gates.gate_bulk_delete(approved, settings.gates.max_deletes)
@@ -172,6 +172,8 @@ def process_repo(settings: RepoSettings, *, dry_run: bool) -> RepoResult:
             language=settings.message_language,
             prompt_template=settings.message_prompt,
             timeout=settings.message_timeout,
+            prefix=settings.message_prefix,
+            trailer=settings.message_trailer,
         )
         res.message, res.message_source = msg, source
 
@@ -196,6 +198,18 @@ def process_repo(settings: RepoSettings, *, dry_run: bool) -> RepoResult:
 
 def _push(settings: RepoSettings, res: RepoResult) -> None:
     name = settings.name
+    # Safety allowlist: never push a secret-bearing config repo to the wrong remote.
+    if settings.push_allowed_hosts:
+        host = gitcmd.remote_host(settings.path, settings.remote)
+        if host not in settings.push_allowed_hosts:
+            res.pushed = gitcmd.PUSH_BLOCKED
+            _io.log(
+                f"[{name}] refusing to push: remote '{settings.remote}' host "
+                f"'{host}' not in allowed_hosts {list(settings.push_allowed_hosts)} "
+                "— local commit kept",
+                "error",
+            )
+            return
     outcome, stderr = gitcmd.push(settings.path, settings.remote, settings.branch)
     res.pushed = outcome
     if outcome == gitcmd.PUSH_OK:

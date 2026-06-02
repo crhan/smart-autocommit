@@ -39,3 +39,17 @@ def test_classify_push_rejected_is_not_diverged():
 def test_classify_push_unreachable():
     assert gitcmd.classify_push(128, "Could not resolve host: example.com") == PUSH_UNREACHABLE
     assert gitcmd.classify_push(1, "Connection timed out") == PUSH_UNREACHABLE
+
+
+def test_parse_host():
+    cases = {
+        "ssh://git@git.crhan.com:2222/ruohan.chen/home-ubuntu-config.git": "git.crhan.com",
+        "git@github.com:user/repo.git": "github.com",
+        "https://gitlab.com/group/proj.git": "gitlab.com",
+        "git://example.org/x": "example.org",
+        "https://user:tok@host.example:8443/p": "host.example",
+        "/srv/local/repo.git": None,  # local path
+        "": None,
+    }
+    for url, host in cases.items():
+        assert gitcmd.parse_host(url) == host, url

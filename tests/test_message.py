@@ -80,4 +80,24 @@ def test_auto_timestamp_when_no_tops(monkeypatch, tmp_path):
     commit_all(repo)
     msg, source = message.build_message(repo, NullTextProvider())
     assert source == SOURCE_AUTO
-    assert msg.startswith("auto: r ")
+    assert msg.startswith("snapshot ")
+
+
+def test_prefix_and_trailer_provenance(tmp_path):
+    repo = _repo_with_staged_change(tmp_path)
+    msg, source = message.build_message(
+        repo, _Stub("did a thing"), prefix="auto(sac): ", trailer=True
+    )
+    assert source == SOURCE_LLM
+    assert msg.startswith("auto(sac): did a thing")  # prefix on the subject line
+    lines = msg.splitlines()
+    assert lines[0] == "auto(sac): did a thing"
+    assert lines[1] == ""  # blank line before the trailer (git trailer convention)
+    assert lines[2].startswith("Auto-committed-by: smart-autocommit v")
+
+
+def test_prefix_applies_to_template_too(tmp_path):
+    repo = _repo_with_staged_change(tmp_path)
+    msg, source = message.build_message(repo, NullTextProvider(), prefix="auto(sac): ")
+    assert source == SOURCE_TEMPLATE
+    assert msg.startswith("auto(sac): update ")  # no double "auto:" in the core

@@ -5,6 +5,8 @@
     "remote": "origin",
     "branch": "main",
     "push": true,
+    "//push_allowed_hosts": "If non-empty, sac refuses to push unless the remote's host matches (keeps secret-bearing repos off the wrong remote). Empty = no restriction.",
+    "push_allowed_hosts": [],
 
     "gates": {
       "//": "Directory-level thresholds, measured on each NEW untracked entry.",
@@ -16,11 +18,14 @@
     },
 
     "message": {
-      "//": "LLM -> template -> auto: timestamp. enabled:false stays rules-only.",
+      "//": "LLM -> template -> snapshot. enabled:false stays rules-only.",
       "enabled": true,
       "language": "en",
       "provider": "default",
-      "timeout": 45
+      "timeout": 45,
+      "//provenance": "prefix lands on the subject (visible in git log --oneline); trailer adds an Auto-committed-by line with version+host, so an autocommit is distinguishable from a human commit.",
+      "prefix": "auto(sac): ",
+      "trailer": true
     },
 
     "research": {

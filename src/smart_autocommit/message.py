@@ -13,10 +13,11 @@ never-raise contract degrades to the template tier — the LLM can never block a
 
 from __future__ import annotations
 
+import socket
 from collections.abc import Iterable
 from datetime import datetime
 
-from . import _io, gitcmd
+from . import __version__, _io, gitcmd
 from .gitcmd import StagedChange
 from .providers.base import TextProvider
 
@@ -47,17 +48,31 @@ def build_message(
     language: str = "en",
     prompt_template: str | None = None,
     timeout: int = 45,
+    prefix: str = "",
+    trailer: bool = False,
 ) -> tuple[str, str]:
     """Return ``(message, source)``. Always returns a usable message.
 
     ``changes``/``stat`` let the caller scope the message to an approved subset and
     avoid re-reading git; if omitted they are read from the repo's full staged set.
+    ``prefix`` is prepended to the subject and ``trailer`` appends an
+    ``Auto-committed-by:`` provenance line, so an autocommit is distinguishable from
+    a human commit.
     """
     if changes is None:
         changes = gitcmd.staged_changes(repo)
     if stat is None:
         stat = gitcmd.staged_stat(repo)
 
+    core, source = _core_message(repo, provider, changes, stat, enabled, language,
+                                 prompt_template, timeout)
+    subject = f"{prefix}{core}"
+    if trailer:
+        return f"{subject}\n\n{_trailer_line()}", source
+    return subject, source
+
+
+def _core_message(repo, provider, changes, stat, enabled, language, prompt_template, timeout):
     if enabled:
         msg = _llm_message(provider, changes, stat, language, prompt_template, timeout)
         if msg:
@@ -65,8 +80,11 @@ def build_message(
     tmpl = _template_message(changes)
     if tmpl:
         return tmpl, SOURCE_TEMPLATE
-    name = _repo_name(repo)
-    return f"auto: {name} {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}", SOURCE_AUTO
+    return f"snapshot {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}", SOURCE_AUTO
+
+
+def _trailer_line() -> str:
+    return f"Auto-committed-by: smart-autocommit v{__version__} ({socket.gethostname()})"
 
 
 def _llm_message(
@@ -106,7 +124,7 @@ def _template_message(changes: list[StagedChange]) -> str | None:
     listed = ", ".join(tops[:6])
     if len(tops) > 6:
         listed += ", …"
-    return f"auto: update {listed}"
+    return f"update {listed}"
 
 
 def _changed_tops(changes: Iterable[StagedChange]) -> list[str]:
@@ -114,11 +132,6 @@ def _changed_tops(changes: Iterable[StagedChange]) -> list[str]:
     for change in changes:
         seen.setdefault(gitcmd.top_segment(change.path), None)
     return list(seen)
-
-
-def _repo_name(repo: str) -> str:
-    text = str(repo).rstrip("/")
-    return text.rsplit("/", 1)[-1] or text
 
 
 __all__ = ["build_message", "SOURCE_LLM", "SOURCE_TEMPLATE", "SOURCE_AUTO"]

@@ -74,6 +74,7 @@ def build_settings(
     message_enabled: bool = True,
     research_enabled: bool = False,
     push: bool = False,
+    push_allowed_hosts: list[str] | None = None,
     remote: str = "origin",
     branch: str = "main",
     gates: dict | None = None,
@@ -82,6 +83,7 @@ def build_settings(
     """Resolve real :class:`RepoSettings` through the real config layering."""
     defaults: dict = {
         "push": push,
+        "push_allowed_hosts": push_allowed_hosts or [],
         "remote": remote,
         "branch": branch,
         "message": {
