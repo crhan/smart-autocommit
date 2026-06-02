@@ -1,0 +1,77 @@
+{
+  "//": "smart-autocommit config — copy to ~/.config/smart-autocommit/config.json.",
+  "//defaults": "Apply to every repo; any repos[] entry or repo-local .smart-autocommit.json overrides them.",
+  "defaults": {
+    "remote": "origin",
+    "branch": "main",
+    "push": true,
+
+    "gates": {
+      "//": "Directory-level thresholds, measured on each NEW untracked entry.",
+      "max_dir_size_mb": 5,
+      "max_dir_files": 200,
+      "max_deletes": 20,
+      "//denylist": "Optional engine-side glob denylist on top of .gitignore, e.g. [\"*.log\", \"*.tmp\"].",
+      "denylist": []
+    },
+
+    "message": {
+      "//": "LLM -> template -> auto: timestamp. enabled:false stays rules-only.",
+      "enabled": true,
+      "language": "en",
+      "provider": "default",
+      "timeout": 45
+    },
+
+    "research": {
+      "//": "Unknown-path research writes a suggestion only; it never edits rules.",
+      "enabled": true,
+      "provider": "default",
+      "timeout": 120,
+      "skip_on_dry_run": true
+    }
+  },
+
+  "//providers": "Named providers referenced by message.provider / research.provider.",
+  "providers": {
+    "default": {
+      "type": "openai",
+      "base_url": "https://api.openai.com/v1",
+      "model": "gpt-4o-mini",
+      "api_key_env": "OPENAI_API_KEY"
+    },
+
+    "//openai-compatible": "Any baseUrl/model works — DashScope, Groq, Together, a local server…",
+    "qwen-http": {
+      "type": "openai",
+      "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+      "model": "qwen-flash",
+      "api_key_env": "DASHSCOPE_API_KEY"
+    },
+
+    "//bailian": "Reuse an already-authenticated Aliyun `bl` CLI (no API key in config).",
+    "bl": { "type": "bailian", "model": "qwen3.6-flash" },
+
+    "//command": "Any argv that turns a prompt into text. {prompt}/{model} are substituted; without {prompt} the prompt is piped on stdin.",
+    "my-cli": { "type": "command", "command": ["my-llm", "--model", "{model}", "{prompt}"], "model": "x" },
+
+    "//agent": "A pi-compatible coding agent that researches a path with read-only tools.",
+    "pi": { "type": "agent", "command": ["pi"], "model": "qwen3.6-flash", "tools": "read,bash,grep,find,ls" }
+  },
+
+  "//repos": "Managed mode (`sac --all` / `sac --repo <name>`). Each entry needs name + path.",
+  "repos": [
+    {
+      "name": "my-config-repo",
+      "path": "/home/me/.config/some-app",
+      "message": { "language": "en" }
+    },
+    {
+      "name": "build-artifacts",
+      "path": "/home/me/projects/artifacts",
+      "research": { "enabled": false },
+      "push": false,
+      "gates": { "max_dir_size_mb": 20 }
+    }
+  ]
+}

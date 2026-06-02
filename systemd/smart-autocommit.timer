@@ -1,0 +1,14 @@
+[Unit]
+Description=Run smart-autocommit periodically
+Documentation=https://github.com/crhan/smart-autocommit
+
+[Timer]
+# Every 30 minutes, on the half hour. RandomizedDelaySec smooths thundering herds
+# across many machines; Persistent catches up a run missed while suspended/off.
+OnCalendar=*:0/30
+RandomizedDelaySec=5m
+Persistent=true
+Unit=smart-autocommit.service
+
+[Install]
+WantedBy=timers.target

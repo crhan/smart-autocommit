@@ -1,0 +1,23 @@
+[Unit]
+Description=smart-autocommit — guarded auto-commit of configured git repos
+Documentation=man:git(1) https://github.com/crhan/smart-autocommit
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# %h expands to the user's home, so this template needs no rendering.
+ExecStart=%h/.local/bin/sac --all
+# PATH must contain `sac` AND any provider CLIs you configure (e.g. an `openai`
+# provider needs none extra, but `bailian` needs `bl`, `agent` needs `pi`).
+# systemd --user starts with a minimal PATH — add your tool dirs here. Example
+# for an nvm-installed bl/pi:
+#   Environment=PATH=%h/.nvm/versions/node/vXX/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+# Provider credentials, if you use an HTTP provider, can be injected here or via
+# an EnvironmentFile (keep secrets out of the unit if it's world-readable):
+#   Environment=OPENAI_API_KEY=...
+#   EnvironmentFile=%h/.config/smart-autocommit/env
+
+[Install]
+WantedBy=default.target
