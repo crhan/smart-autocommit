@@ -98,7 +98,8 @@ def _changed_tops(changes: Iterable[gitcmd.StagedChange]) -> list[str]:
 
 
 def _repo_name(repo: str) -> str:
-    return repo.rstrip("/").rsplit("/", 1)[-1] or repo
+    text = str(repo).rstrip("/")
+    return text.rsplit("/", 1)[-1] or text
 
 
 __all__ = ["build_message", "SOURCE_LLM", "SOURCE_TEMPLATE", "SOURCE_AUTO"]

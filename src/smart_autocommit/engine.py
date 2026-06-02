@@ -90,7 +90,6 @@ def process_repo(settings: RepoSettings, *, dry_run: bool) -> RepoResult:
         decision = gates.classify_entry(repo, entry, known, settings.gates)
         if decision.action == STAGE:
             gitcmd.git(repo, "add", "--", decision.entry)
-            res.staged_tops.append(decision.top)
             continue
         res.skipped.setdefault(decision.gate, []).append(decision.entry)
         if decision.gate == GATE_UNKNOWN:
@@ -103,6 +102,9 @@ def process_repo(settings: RepoSettings, *, dry_run: bool) -> RepoResult:
             _io.log(f"[{name}] gate 1: denylisted '{decision.entry}'")
 
     staged = gitcmd.staged_changes(repo)
+    # staged_tops reflects every top-level path in the commit (tracked edits via
+    # `add -u` plus newly-staged entries), not just the new ones.
+    res.staged_tops = sorted({gitcmd.top_segment(c.path) for c in staged})
 
     # 3) Gate 6 — bulk-delete interception (abort the whole commit).
     over = gates.gate_bulk_delete(staged, settings.gates.max_deletes)
