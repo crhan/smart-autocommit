@@ -17,6 +17,9 @@ venv/
 *.local.json
 .smart-autocommit.local.json
 
+# Owner-specific build brief (host paths / infra details) — not for the public repo
+BRIEF.md
+
 # Editor / OS
 .DS_Store
 *.swp
