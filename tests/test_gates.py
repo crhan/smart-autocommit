@@ -88,15 +88,17 @@ def test_gate6_bulk_delete():
     assert gates.gate_bulk_delete(changes, max_deletes=10) is None
 
 
-def test_gate5_scan_sensitive():
+def test_gate5_scan_sensitive_only_new():
     changes = [
-        StagedChange("A", "secrets/server.pem"),
-        StagedChange("A", "src/main.py"),
-        StagedChange("M", "id_rsa"),
-        StagedChange("D", "old.key"),  # deletions are not flagged
+        StagedChange("A", "secrets/server.pem"),  # new secret → flagged
+        StagedChange("A", "id_rsa"),  # new secret → flagged
+        StagedChange("A", "src/main.py"),  # new but not sensitive
+        StagedChange("M", "config/app.env"),  # modified tracked secret → NOT flagged (noise)
+        StagedChange("D", "old.key"),  # deletions not flagged
     ]
     hits = gates.scan_sensitive(changes)
     assert "secrets/server.pem" in hits
     assert "id_rsa" in hits
     assert "src/main.py" not in hits
+    assert "config/app.env" not in hits  # only newly-added sensitive files warn
     assert "old.key" not in hits

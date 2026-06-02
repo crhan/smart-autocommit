@@ -24,6 +24,7 @@ def research_unknown(
     path: str,
     provider: ResearchProvider,
     *,
+    state_key: str | None = None,
     size: int,
     count: int,
     timeout: int = 120,
@@ -36,7 +37,11 @@ def research_unknown(
         return None
 
     now = datetime.now()
-    decision, detail = provider.research(repo, path, timeout=timeout)
+    try:
+        decision, detail = provider.research(repo, path, timeout=timeout)
+    except Exception as exc:  # research must never block or delay a commit
+        _io.log(f"[{name}] research failed for '{path}', skipping: {exc}", "warn")
+        return None
     suggestion = {"track": "**track**", "ignore": "**ignore**"}.get(decision, "**undetermined**")
     block = (
         f"\n## {now.strftime('%Y-%m-%d %H:%M:%S')}  unknown top-level path: `{path}`\n"
@@ -46,7 +51,7 @@ def research_unknown(
         f"{detail[:4000]}\n"
         "```\n</details>\n"
     )
-    log_path = state.append_research(name, block, now)
+    log_path = state.append_research(state_key or name, block, now)
     _io.log(
         f"[{name}] gate 3: unknown path '{path}' ({size / 1024 / 1024:.1f} MB / {count} files) "
         f"→ excluded this round; research suggests {suggestion.strip('*')}; logged to {log_path}",

@@ -6,6 +6,9 @@
 repo changes for an LLM, and it assembles them from ``--stat`` + ``--name-status``
 ONLY — filenames and add/del line counts, never the diff body. No provider can ask
 for more; secret *contents* can never reach a model or a commit message.
+
+The provider call is wrapped so that even a provider that violates the
+never-raise contract degrades to the template tier — the LLM can never block a commit.
 """
 
 from __future__ import annotations
@@ -13,7 +16,8 @@ from __future__ import annotations
 from collections.abc import Iterable
 from datetime import datetime
 
-from . import gitcmd
+from . import _io, gitcmd
+from .gitcmd import StagedChange
 from .providers.base import TextProvider
 
 SOURCE_LLM = "llm"
@@ -37,17 +41,28 @@ def build_message(
     repo: str,
     provider: TextProvider,
     *,
+    changes: list[StagedChange] | None = None,
+    stat: str | None = None,
     enabled: bool = True,
     language: str = "en",
     prompt_template: str | None = None,
     timeout: int = 45,
 ) -> tuple[str, str]:
-    """Return ``(message, source)``. Always returns a usable message."""
+    """Return ``(message, source)``. Always returns a usable message.
+
+    ``changes``/``stat`` let the caller scope the message to an approved subset and
+    avoid re-reading git; if omitted they are read from the repo's full staged set.
+    """
+    if changes is None:
+        changes = gitcmd.staged_changes(repo)
+    if stat is None:
+        stat = gitcmd.staged_stat(repo)
+
     if enabled:
-        msg = _llm_message(repo, provider, language, prompt_template, timeout)
+        msg = _llm_message(provider, changes, stat, language, prompt_template, timeout)
         if msg:
             return msg, SOURCE_LLM
-    tmpl = _template_message(repo)
+    tmpl = _template_message(changes)
     if tmpl:
         return tmpl, SOURCE_TEMPLATE
     name = _repo_name(repo)
@@ -55,14 +70,14 @@ def build_message(
 
 
 def _llm_message(
-    repo: str,
     provider: TextProvider,
+    changes: list[StagedChange],
+    stat: str,
     language: str,
     prompt_template: str | None,
     timeout: int,
 ) -> str | None:
-    stat = gitcmd.staged_stat(repo)
-    name_status = "\n".join(f"{c.status}\t{c.path}" for c in gitcmd.staged_changes(repo))
+    name_status = "\n".join(f"{c.status}\t{c.path}" for c in changes)
     if not name_status.strip():
         return None
     instruction = prompt_template or _INSTRUCTIONS.get(language, _INSTRUCTIONS["en"])
@@ -71,7 +86,11 @@ def _llm_message(
         f"=== git diff --cached --stat ===\n{stat}\n\n"
         f"=== file change types ===\n{name_status}\n"
     )
-    answer = provider.complete(prompt, timeout=timeout)
+    try:
+        answer = provider.complete(prompt, timeout=timeout)
+    except Exception as exc:  # invariant: an LLM error must never block a commit
+        _io.log(f"message provider raised, degrading to template: {exc}", "warn")
+        return None
     if not answer:
         return None
     # First line only; strip stray quoting/backticks; cap length.
@@ -79,9 +98,9 @@ def _llm_message(
     return first[:200] or None
 
 
-def _template_message(repo: str) -> str | None:
+def _template_message(changes: list[StagedChange]) -> str | None:
     """Degraded message from the distinct top-level segments that changed."""
-    tops = _changed_tops(gitcmd.staged_changes(repo))
+    tops = _changed_tops(changes)
     if not tops:
         return None
     listed = ", ".join(tops[:6])
@@ -90,7 +109,7 @@ def _template_message(repo: str) -> str | None:
     return f"auto: update {listed}"
 
 
-def _changed_tops(changes: Iterable[gitcmd.StagedChange]) -> list[str]:
+def _changed_tops(changes: Iterable[StagedChange]) -> list[str]:
     seen: dict[str, None] = {}  # preserve first-seen order, dedup
     for change in changes:
         seen.setdefault(gitcmd.top_segment(change.path), None)

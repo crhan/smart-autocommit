@@ -61,7 +61,11 @@ class GateConfig:
     max_dir_size_mb: float = 5.0
     max_dir_files: int = 200
     max_deletes: int = 20
-    denylist: tuple[str, ...] = ()  # engine-side glob patterns; empty = .gitignore only
+    # Engine-side glob patterns, empty = .gitignore only. Matched with fnmatch
+    # against both the full relative path and the basename, so `*` crosses `/`
+    # (e.g. `a/*.log` also matches `a/b/c.log`) and there is no gitignore-style
+    # `**`. Basename patterns like `*.log` behave as expected.
+    denylist: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -158,10 +162,15 @@ def gate_bulk_delete(staged: list[StagedChange], max_deletes: int) -> int | None
 
 
 def scan_sensitive(staged: list[StagedChange]) -> list[str]:
-    """Gate 5 (advisory). Staged paths whose basename looks secret-bearing."""
+    """Gate 5 (advisory). NEWLY-ADDED staged paths whose basename looks secret-bearing.
+
+    Only ``A`` (added) is flagged, not ``M``: a config repo legitimately tracks and
+    edits ``.env``/secrets every run, and warning on each modification is pure noise.
+    A brand-new secret-looking file is the signal worth surfacing.
+    """
     hits: list[str] = []
     for change in staged:
-        if change.status == "D":
+        if change.status != "A":
             continue
         base = os.path.basename(change.path)
         if any(fnmatch.fnmatch(base, pat) for pat in SENSITIVE_GLOBS):

@@ -17,7 +17,7 @@ from pathlib import Path
 
 from . import _io, gitcmd, state
 from . import __version__
-from ._io import EXIT_FAILURE, EXIT_OK, EXIT_USAGE, SacError
+from ._io import EXIT_FAILURE, EXIT_LOCKED, EXIT_OK, EXIT_USAGE, SacError
 from .config import REPO_LOCAL_FILENAME, Config
 from .engine import RepoResult, process_repo_locked
 
@@ -86,7 +86,13 @@ def cmd_run(flags: dict) -> int:
     ok = all(r.ok for r in results)
     _io.log(f"done: {sum(r.committed for r in results)} committed, "
             f"{sum(1 for r in results if not r.ok)} failed, {len(results)} total")
-    return EXIT_OK if ok else EXIT_FAILURE
+    if not ok:
+        return EXIT_FAILURE
+    # A single repo skipped because its lock was busy is a machine-actionable
+    # "retry later" — distinct from a clean success — for --repo / in-place callers.
+    if len(results) == 1 and (results[0].note or "").startswith("locked"):
+        return EXIT_LOCKED
+    return EXIT_OK
 
 
 def _run_managed(config_path: str, flags: dict) -> list[RepoResult]:

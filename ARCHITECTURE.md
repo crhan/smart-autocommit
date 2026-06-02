@@ -108,6 +108,12 @@ provider shapes:
   count, nested-repo/symlink detection, `git check-ignore`, a shallow listing) and a plain
   chat model judges it — no extra binary required.
 
+> **Gate-5 caveat for the `agent` researcher.** The chat researcher only ever sees the
+> metadata the engine gathers, so the "only filenames reach the LLM" guarantee holds. The
+> `agent` researcher (e.g. `pi`) runs a real agent with file-reading tools and is therefore
+> *outside* that guarantee — it may read file contents while investigating, and its output
+> is recorded to the research log. It is opt-in; use it only where that is acceptable.
+
 Research **records a suggestion + warning only**; it never edits `.gitignore` or
 known-paths. LLM judgement flip-flops, and auto-applying it would pollute history or
 silently start tracking junk. A human (or a future explicit confirm step) lands it.

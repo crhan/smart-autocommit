@@ -34,9 +34,27 @@ First open-source release — a from-scratch, tested rewrite of the single-file 
   both push outcomes, Chinese paths, and research decisions — runnable as a JSONL scoreboard
   and as parametrized pytest. The deterministic path is verified to work with no LLM at all.
 
+### Hardened (pre-release adversarial review)
+- **Index safety.** sac commits only the paths it approved (`git commit --only`), so a file
+  pre-staged under an unknown top can never bypass gate 3 into history; a run that does not
+  commit unstages exactly what sac staged and never blanket-resets the user's own index.
+- **Special-char paths.** Untracked/staged parsing uses `-z` (NUL-delimited), so filenames
+  with spaces/quotes no longer break `git add` or abort a round.
+- **State keying.** In-place repos sharing a basename get distinct lock/known-paths files
+  (path-hashed), preventing cross-repo known-paths bleed; registered repos keep their name.
+- **Degradation.** Provider calls are wrapped (a raising provider degrades to the template);
+  the OpenAI provider enforces a wall-clock deadline and a body-size cap and tolerates
+  `content: null`; research-provider and git-timeout errors can no longer abort a commit;
+  a push timeout is treated as unreachable (local commit kept).
+- **Legacy configs** default commit messages to Chinese (matching the prototype's behavior),
+  and JSON `"//"` comment keys are stripped on load.
+- `classify_push` distinguishes a server-side rejection (hook/branch-protection) from a true
+  diverge, and gate 5 only warns on *newly-added* sensitive files (not every edit).
+
 ### Security
 - The LLM only ever receives `--stat`/`--name-status` (filenames + line counts), never the
-  diff body, enforced structurally in `message.py`.
+  diff body, enforced structurally in `message.py`. (The opt-in `agent` research provider
+  runs a tool-using agent and is documented as outside this guarantee.)
 - All path-reading git commands use `-c core.quotepath=false`; push never `--force`s.
 
 [Unreleased]: https://github.com/crhan/smart-autocommit/compare/v0.1.0...HEAD

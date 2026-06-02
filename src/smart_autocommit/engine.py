@@ -6,14 +6,19 @@ Invariants (BRIEF §5):
   * unknown top-level paths default-EXCLUDE (miss a round rather than commit an
     unseen dir — git history is a one-way door);
   * push never uses ``--force``; a diverged remote keeps the local commit.
+
+Index discipline (so an autocommit never corrupts or loses a user's index):
+  * sac commits ONLY the paths it itself approved, via ``git commit --only -- <paths>``
+    — anything pre-staged under an unknown top is never committed;
+  * a run that does not produce a real commit unstages EXACTLY what sac staged
+    (``current staged − pre-existing staged``), never blanket-resetting the user's
+    own staged work.
 """
 
 from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
-from datetime import datetime
-from pathlib import Path
 
 from . import _io, gates, gitcmd, message, research, state
 from .config import RepoSettings
@@ -26,7 +31,7 @@ class RepoResult:
     name: str
     ok: bool
     committed: bool = False
-    pushed: str | None = None  # PUSH_OK | PUSH_DIVERGED | PUSH_UNREACHABLE | None
+    pushed: str | None = None  # PUSH_OK | PUSH_DIVERGED | PUSH_REJECTED | PUSH_UNREACHABLE | None
     message: str | None = None
     message_source: str | None = None
     dry_run: bool = False
@@ -58,14 +63,16 @@ class RepoResult:
 def process_repo_locked(settings: RepoSettings, *, dry_run: bool) -> RepoResult:
     """Run :func:`process_repo` under the per-repo flock. A busy lock is a skip."""
     try:
-        with _io.repo_lock(state.lock_file(settings.name)):
+        with _io.repo_lock(state.lock_file(settings.state_key)):
             return process_repo(settings, dry_run=dry_run)
     except _io.LockBusy:
         _io.log(f"[{settings.name}] another instance is running, skipping")
-        return RepoResult(settings.name, ok=True, note="locked (concurrent run)")
+        return RepoResult(settings.name, ok=True, dry_run=dry_run, note="locked (concurrent run)")
     except Exception as exc:  # never let one repo crash a multi-repo run
+        # process_repo's own finally has already scope-cleaned its staging; we only
+        # report here (a blanket reset would risk the user's pre-existing index).
         _io.log(f"[{settings.name}] unexpected error: {exc}", "error")
-        return RepoResult(settings.name, ok=False, note=f"error: {exc}")
+        return RepoResult(settings.name, ok=False, dry_run=dry_run, note=f"error: {exc}")
 
 
 def process_repo(settings: RepoSettings, *, dry_run: bool) -> RepoResult:
@@ -79,121 +86,165 @@ def process_repo(settings: RepoSettings, *, dry_run: bool) -> RepoResult:
         _io.log(f"[{name}] {res.note}", "error")
         return res
 
-    known = _known_or_seed(repo, name)
+    known = _known_or_seed(repo, settings.state_key, name)
+    # The user's pre-existing index — sac must commit none of it implicitly and
+    # restore it untouched if this run does not commit.
+    pre_staged = {c.path for c in gitcmd.staged_changes(repo)}
 
-    # 1) Stage all changes to already-tracked files (modified + deleted).
-    gitcmd.git(repo, "add", "-u")
+    try:
+        # 1) Stage all changes to already-tracked files (modified + deleted).
+        gitcmd.git(repo, "add", "-u")
 
-    # 2) Run gates 1–4 over each untracked entry.
-    unknown_tops: dict[str, str] = {}  # seg -> representative entry
-    for entry in gitcmd.untracked_entries(repo):
-        decision = gates.classify_entry(repo, entry, known, settings.gates)
-        if decision.action == STAGE:
-            gitcmd.git(repo, "add", "--", decision.entry)
-            continue
-        res.skipped.setdefault(decision.gate, []).append(decision.entry)
-        if decision.gate == GATE_UNKNOWN:
-            unknown_tops.setdefault(decision.top, decision.entry)
-        elif decision.gate == GATE_NESTED:
-            _io.log(f"[{name}] gate 2: skipped nested repo '{decision.entry}'")
-        elif decision.gate == GATE_OVERSIZED:
-            _io.log(f"[{name}] gate 4: skipped oversized '{decision.entry}' ({decision.reason})", "warn")
-        elif decision.gate == GATE_DENYLIST:
-            _io.log(f"[{name}] gate 1: denylisted '{decision.entry}'")
+        # 2) Run gates 1–4 over each untracked entry.
+        unknown_tops: dict[str, str] = {}  # seg -> representative entry
+        for entry in gitcmd.untracked_entries(repo):
+            decision = gates.classify_entry(repo, entry, known, settings.gates)
+            if decision.action == STAGE:
+                try:
+                    gitcmd.git(repo, "add", "--", decision.entry)
+                except gitcmd.GitError as exc:
+                    # A racy entry (deleted, or an empty nested repo appeared) must
+                    # skip — never abort the whole round.
+                    _io.log(f"[{name}] could not stage '{decision.entry}', skipping: {exc}", "warn")
+                continue
+            res.skipped.setdefault(decision.gate, []).append(decision.entry)
+            if decision.gate == GATE_UNKNOWN:
+                unknown_tops.setdefault(decision.top, decision.entry)
+            elif decision.gate == GATE_NESTED:
+                _io.log(f"[{name}] gate 2: skipped nested repo '{decision.entry}'")
+            elif decision.gate == GATE_OVERSIZED:
+                _io.log(f"[{name}] gate 4: skipped oversized '{decision.entry}' ({decision.reason})", "warn")
+            elif decision.gate == GATE_DENYLIST:
+                _io.log(f"[{name}] gate 1: denylisted '{decision.entry}'")
 
-    staged = gitcmd.staged_changes(repo)
-    # staged_tops reflects every top-level path in the commit (tracked edits via
-    # `add -u` plus newly-staged entries), not just the new ones.
-    res.staged_tops = sorted({gitcmd.top_segment(c.path) for c in staged})
+        # 3) Approved set = staged paths whose top is KNOWN. This excludes anything
+        #    pre-staged under an unknown top (an external process / aborted prior run),
+        #    so the unknown-path safety gate can't be bypassed via the index.
+        staged = gitcmd.staged_changes(repo)
+        approved = [c for c in staged if gitcmd.top_segment(c.path) in known]
+        approved_paths = [c.path for c in approved]
+        res.staged_tops = sorted({gitcmd.top_segment(c.path) for c in approved})
 
-    # 3) Gate 6 — bulk-delete interception (abort the whole commit).
-    over = gates.gate_bulk_delete(staged, settings.gates.max_deletes)
-    if over is not None:
-        gitcmd.git(repo, "reset", "-q")
-        res.ok = False
-        res.aborted = "bulk-delete"
-        res.note = f"{over} staged deletions exceed cap {settings.gates.max_deletes}"
-        _io.log(
-            f"[{name}] gate 6: {over} deletions exceed {settings.gates.max_deletes}; "
-            "suspected accidental wipe — commit aborted, all changes unstaged",
-            "error",
-        )
-        return res
+        intruder_tops = {gitcmd.top_segment(c.path) for c in staged} - known
+        for seg in sorted(intruder_tops):
+            res.skipped.setdefault(GATE_UNKNOWN, []).append(seg)
+            unknown_tops.setdefault(seg, seg)
+            _io.log(f"[{name}] gate 3: pre-staged unknown top '{seg}' will NOT be committed", "warn")
 
-    # 4) Gate 5 — sensitive filename advisory (warn, never block).
-    res.sensitive = gates.scan_sensitive(staged)
-    if res.sensitive:
-        _io.log(f"[{name}] gate 5: sensitive-looking files staged: {', '.join(res.sensitive)}", "warn")
-
-    # 5) Research unknown paths (post-gating; they are already excluded this round).
-    if unknown_tops:
-        _research_unknowns(settings, unknown_tops, dry_run, res)
-
-    # 6) Anything to commit?
-    if not gitcmd.has_staged_changes(repo):
-        res.note = "no changes to commit"
-        _io.log(f"[{name}] no changes to commit")
-        return res
-
-    # 7) Commit message (LLM → template → auto), then commit + push.
-    text_provider = build_text_provider(settings.message_provider)
-    msg, source = message.build_message(
-        repo,
-        text_provider,
-        enabled=settings.message_enabled,
-        language=settings.message_language,
-        prompt_template=settings.message_prompt,
-        timeout=settings.message_timeout,
-    )
-    res.message, res.message_source = msg, source
-
-    if dry_run:
-        stat = gitcmd.staged_stat(repo)
-        _io.log(f"[{name}] DRY-RUN would commit, message=「{msg}」 (source={source})")
-        _io.log(f"[{name}] staged:\n{stat}")
-        gitcmd.git(repo, "reset", "-q")
-        return res
-
-    gitcmd.git(repo, "commit", "-m", msg)
-    res.committed = True
-    _io.log(f"[{name}] ✓ committed: {msg}")
-
-    if settings.push:
-        outcome, stderr = gitcmd.push(repo, settings.remote, settings.branch)
-        res.pushed = outcome
-        if outcome == gitcmd.PUSH_OK:
-            _io.log(f"[{name}] ✓ pushed → {settings.remote}/{settings.branch}")
-        elif outcome == gitcmd.PUSH_DIVERGED:
+        # 4) Gate 6 — bulk-delete interception (over the set we would commit).
+        over = gates.gate_bulk_delete(approved, settings.gates.max_deletes)
+        if over is not None:
+            res.ok = False
+            res.aborted = "bulk-delete"
+            res.note = f"{over} staged deletions exceed cap {settings.gates.max_deletes}"
             _io.log(
-                f"[{name}] push rejected (remote diverged) — local commit kept, NOT force-pushing. "
-                f"Resolve manually. git said: {stderr[:200]}",
+                f"[{name}] gate 6: {over} deletions exceed {settings.gates.max_deletes}; "
+                "suspected accidental wipe — commit aborted",
                 "error",
             )
-        else:
-            _io.log(f"[{name}] push failed (remote unreachable) — local commit kept, will retry. "
-                    f"git said: {stderr[:200]}", "warn")
+            return res  # finally unstages sac's additions
 
-    return res
+        # 5) Gate 5 — sensitive filename advisory (warn, never block).
+        res.sensitive = gates.scan_sensitive(approved)
+        if res.sensitive:
+            _io.log(f"[{name}] gate 5: new sensitive-looking files: {', '.join(res.sensitive)}", "warn")
+
+        text_provider = build_text_provider(settings.message_provider)
+
+        # 6) Research unknown paths (post-gating; they are already excluded this round).
+        if unknown_tops:
+            _research_unknowns(settings, text_provider, unknown_tops, dry_run, res)
+
+        # 7) Anything approved to commit?
+        if not approved:
+            res.note = "no changes to commit"
+            _io.log(f"[{name}] no changes to commit")
+            return res
+
+        # 8) Commit message (LLM → template → auto), scoped to the approved set.
+        stat = gitcmd.staged_stat(repo, approved_paths)
+        msg, source = message.build_message(
+            repo,
+            text_provider,
+            changes=approved,
+            stat=stat,
+            enabled=settings.message_enabled,
+            language=settings.message_language,
+            prompt_template=settings.message_prompt,
+            timeout=settings.message_timeout,
+        )
+        res.message, res.message_source = msg, source
+
+        if dry_run:
+            _io.log(f"[{name}] DRY-RUN would commit {len(approved_paths)} path(s), "
+                    f"message=「{msg}」 (source={source})")
+            _io.log(f"[{name}] staged:\n{stat}")
+            return res  # finally unstages sac's additions
+
+        # 9) Commit ONLY the approved paths; pre-staged intruders are never included.
+        gitcmd.git(repo, "commit", "--only", "-m", msg, "--", *approved_paths)
+        res.committed = True
+        _io.log(f"[{name}] ✓ committed: {msg}")
+
+        if settings.push:
+            _push(settings, res)
+
+        return res
+    finally:
+        _unstage_sac_additions(repo, pre_staged)
 
 
-def _known_or_seed(repo: str, name: str) -> set[str]:
-    known = state.load_known_paths(name)
+def _push(settings: RepoSettings, res: RepoResult) -> None:
+    name = settings.name
+    outcome, stderr = gitcmd.push(settings.path, settings.remote, settings.branch)
+    res.pushed = outcome
+    if outcome == gitcmd.PUSH_OK:
+        _io.log(f"[{name}] ✓ pushed → {settings.remote}/{settings.branch}")
+    elif outcome == gitcmd.PUSH_DIVERGED:
+        _io.log(f"[{name}] push rejected (remote diverged) — local commit kept, NOT force-pushing. "
+                f"Resolve with a manual pull/merge. git said: {stderr[:200]}", "error")
+    elif outcome == gitcmd.PUSH_REJECTED:
+        _io.log(f"[{name}] push rejected by the server (hook/policy/permissions) — local commit "
+                f"kept; pulling will not help. git said: {stderr[:200]}", "error")
+    else:
+        _io.log(f"[{name}] push failed (remote unreachable) — local commit kept, will retry. "
+                f"git said: {stderr[:200]}", "warn")
+
+
+def _unstage_sac_additions(repo: str, pre_staged: set[str]) -> None:
+    """Unstage exactly what sac added this run, leaving the user's pre-existing index.
+
+    Safe in every exit path: after a successful ``--only`` commit the committed paths
+    are no longer staged, so ``current − pre_staged`` is empty (or just leftovers);
+    on dry-run/abort/exception it precisely undoes sac's staging.
+    """
+    try:
+        current = {c.path for c in gitcmd.staged_changes(repo)}
+    except gitcmd.GitError:
+        return
+    added = sorted(current - pre_staged)
+    if added:
+        gitcmd.git(repo, "reset", "-q", "--", *added, check=False)
+
+
+def _known_or_seed(repo: str, state_key: str, name: str) -> set[str]:
+    known = state.load_known_paths(state_key)
     if known is None:
         known = gitcmd.tracked_top_segments(repo)
-        state.save_known_paths(name, known)
+        state.save_known_paths(state_key, known)
         _io.log(f"[{name}] initialised known-paths from {len(known)} tracked top-level entries")
     return known
 
 
 def _research_unknowns(
     settings: RepoSettings,
+    text_provider,
     unknown_tops: dict[str, str],
     dry_run: bool,
     res: RepoResult,
 ) -> None:
-    text_provider = build_text_provider(settings.message_provider)
     research_provider = build_research_provider(settings.research_provider, text_provider)
-    for seg, entry in sorted(unknown_tops.items()):
+    for seg, _entry in sorted(unknown_tops.items()):
         size, count = gates.dir_size_and_count(os.path.join(settings.path, seg))
         if settings.research_enabled:
             decision = research.research_unknown(
@@ -201,6 +252,7 @@ def _research_unknowns(
                 settings.name,
                 seg,
                 research_provider,
+                state_key=settings.state_key,
                 size=size,
                 count=count,
                 timeout=settings.research_timeout,

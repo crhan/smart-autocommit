@@ -59,19 +59,22 @@ class CommandTextProvider(TextProvider):
         self.model = model
 
     def complete(self, prompt: str, *, timeout: int = 45) -> str | None:
-        argv: list[str] = []
-        has_prompt_placeholder = False
-        for token in self.command:
-            if "{prompt}" in token:
-                has_prompt_placeholder = True
-            argv.append(token.replace("{prompt}", prompt).replace("{model}", self.model or ""))
-        # `input=` and `stdin=` are mutually exclusive in subprocess.run, so pick one.
-        run_kwargs: dict = {"capture_output": True, "text": True, "timeout": timeout}
-        if has_prompt_placeholder:
-            run_kwargs["stdin"] = subprocess.DEVNULL
-        else:
-            run_kwargs["input"] = prompt
         try:
+            # Build argv inside the try so a malformed command token (non-string,
+            # null) degrades to None rather than raising into the engine.
+            argv: list[str] = []
+            has_prompt_placeholder = False
+            for token in self.command:
+                token = str(token)
+                if "{prompt}" in token:
+                    has_prompt_placeholder = True
+                argv.append(token.replace("{prompt}", prompt).replace("{model}", self.model or ""))
+            # `input=` and `stdin=` are mutually exclusive in subprocess.run.
+            run_kwargs: dict = {"capture_output": True, "text": True, "timeout": timeout}
+            if has_prompt_placeholder:
+                run_kwargs["stdin"] = subprocess.DEVNULL
+            else:
+                run_kwargs["input"] = prompt
             proc = subprocess.run(argv, **run_kwargs)
             if proc.returncode != 0:
                 _io.log(f"command provider rc={proc.returncode}: {proc.stderr.strip()[:200]}", "warn")

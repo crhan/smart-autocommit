@@ -125,6 +125,12 @@ Unknown-path research uses a coding agent (`agent`, e.g. `pi`) or, by default, t
 chat model over read-only evidence the engine gathers. See
 [`config.example.json`](config.example.json) and [ARCHITECTURE.md](ARCHITECTURE.md).
 
+> **Note:** the optional `agent` research provider runs a real coding agent with
+> file-reading tools, so it is *outside* the "only filenames reach the LLM" guarantee —
+> it may read file contents while investigating an unknown path. The default `chat`
+> researcher does not (it only sees metadata the engine gathers). Use `agent` only where
+> sending file contents to your model is acceptable.
+
 ## License
 
 MIT — see [LICENSE](LICENSE).

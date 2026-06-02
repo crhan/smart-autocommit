@@ -35,6 +35,9 @@ call a real model or network**; keep it that way.
 - **Only `--stat`/`--name-status` reach a model.** `message.py` is the *single* place that
   assembles changes for an LLM, and it must never read a diff body. `test_message.py`
   asserts the added line content never appears in the prompt — keep that test green.
+  *Exception, documented:* the opt-in `agent` research provider runs a tool-using agent that
+  can read file contents — it is deliberately outside this guarantee (the default `chat`
+  researcher is not). Don't extend the guarantee's wording to claim it covers `agent`.
 - **Unknown top-level paths default to EXCLUDED**, then researched. Never flip gate 3 to
   default-include.
 - **Push never `--force`s.** Keep `classify_push` distinguishing diverged (error, keep

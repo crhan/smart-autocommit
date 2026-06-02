@@ -17,6 +17,7 @@ folds those into the structured ``message``/``research`` form, so the existing
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import os
 from dataclasses import dataclass, field
@@ -40,7 +41,8 @@ BUILT_IN_DEFAULTS: dict = {
 
 @dataclass(frozen=True, slots=True)
 class RepoSettings:
-    name: str
+    name: str  # display name (logs, --json)
+    state_key: str  # filename key for lock/known-paths/research (globally unique per repo)
     path: str
     remote: str
     branch: str
@@ -75,7 +77,7 @@ class Config:
                 hint="create it, pass --config <path>, or run `sac init` in a repo",
             )
         try:
-            raw = json.loads(p.read_text(encoding="utf-8"))
+            raw = _strip_comments(json.loads(p.read_text(encoding="utf-8")))
         except json.JSONDecodeError as exc:
             raise SacError(f"config is not valid JSON: {p}: {exc}", code=EXIT_USAGE) from exc
         return cls(
@@ -116,8 +118,19 @@ class Config:
         )
         msg = merged.get("message", {})
         res = merged.get("research", {})
+        explicit_name = repo_entry.get("name")
+        name = explicit_name or _basename(repo_path)
+        # Registered repos keep their name as the state key (backward-compatible with
+        # existing known/<name>.txt). Ad-hoc in-place repos hash their realpath so two
+        # repos sharing a basename never collide on lock/known-paths files.
+        if explicit_name:
+            state_key = explicit_name
+        else:
+            digest = hashlib.sha1(os.path.realpath(repo_path).encode()).hexdigest()[:8]
+            state_key = f"{name}-{digest}"
         return RepoSettings(
-            name=repo_entry.get("name") or _basename(repo_path),
+            name=name,
+            state_key=state_key,
             path=repo_path,
             remote=merged.get("remote", "origin"),
             branch=merged.get("branch", "main"),
@@ -136,7 +149,11 @@ class Config:
         )
 
     def _resolve_provider(self, ref: object, *, default_env: bool) -> dict | None:
-        """A provider reference is a registry name, an inline spec, or absent."""
+        """A provider reference is a registry name, an inline spec, or absent.
+
+        Returns a *copy* so two repos referencing the same named provider can't
+        alias and mutate a shared dict.
+        """
         if isinstance(ref, str):
             spec = self.providers.get(ref)
             if spec is None:
@@ -144,13 +161,18 @@ class Config:
                     f"unknown provider '{ref}' (not in config 'providers')",
                     code=EXIT_USAGE,
                 )
-            return spec
+            if not isinstance(spec, dict):
+                raise SacError(
+                    f"provider '{ref}' is not a valid spec (got {type(spec).__name__})",
+                    code=EXIT_USAGE,
+                )
+            return copy.deepcopy(spec)
         if isinstance(ref, dict):
-            return ref
+            return copy.deepcopy(ref)
         # Absent: prefer a registry "default"; for messages fall back to env-OpenAI
         # so the tool works out of the box with just an exported API key.
         if "default" in self.providers:
-            return self.providers["default"]
+            return copy.deepcopy(self.providers["default"])
         return _env_openai_spec() if default_env else None
 
 
@@ -168,6 +190,19 @@ def _without(d: dict, drop: set[str]) -> dict:
     return {k: v for k, v in d.items() if k not in drop}
 
 
+def _strip_comments(value: object) -> object:
+    """Recursively drop ``"//"``-prefixed keys (JSON has no comments; we fake them).
+
+    Without this, a ``"provider": "//bailian"`` reference would resolve to the
+    comment *string* instead of failing cleanly.
+    """
+    if isinstance(value, dict):
+        return {k: _strip_comments(v) for k, v in value.items() if not str(k).startswith("//")}
+    if isinstance(value, list):
+        return [_strip_comments(v) for v in value]
+    return value
+
+
 def normalize_legacy(d: dict) -> dict:
     """Fold the prototype's flat keys into the structured message/research form.
 
@@ -180,6 +215,7 @@ def normalize_legacy(d: dict) -> dict:
     message = dict(out.get("message", {})) if isinstance(out.get("message"), dict) else {}
     research = dict(out.get("research", {})) if isinstance(out.get("research"), dict) else {}
 
+    legacy_message = any(k in out for k in ("llm_message", "message_model", "llm_timeout_sec"))
     if "llm_message" in out:
         message.setdefault("enabled", out.pop("llm_message"))
     if "message_model" in out:
@@ -187,6 +223,11 @@ def normalize_legacy(d: dict) -> dict:
         message.setdefault("provider", {"type": "bailian", "model": out.pop("message_model")})
     if "llm_timeout_sec" in out:
         message.setdefault("timeout", out.pop("llm_timeout_sec"))
+    if legacy_message:
+        # The prototype's message prompt was hard-coded Chinese with no language
+        # knob, so a legacy config implies Chinese messages — preserve that unless
+        # the config explicitly sets a language.
+        message.setdefault("language", "zh")
 
     if "research_unknown" in out:
         research.setdefault("enabled", out.pop("research_unknown"))
