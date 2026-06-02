@@ -9,7 +9,7 @@ design rationale is in [ARCHITECTURE.md](ARCHITECTURE.md). This file records the
 
 A smart git auto-commit engine. Deterministic gates decide *what may enter history*;
 the LLM only writes the message and researches unknown paths, and **never blocks a
-commit**. One config manages many repos. Pure stdlib, Python ≥ 3.14, zero runtime deps.
+commit**. One config manages many repos. Pure stdlib, Python ≥ 3.11, zero runtime deps.
 
 It does **not**: edit `.gitignore` for you, force-push, scan diff *contents* for
 secrets (only filenames), or run as a resident daemon (managed mode is a systemd timer).
@@ -17,7 +17,7 @@ secrets (only filenames), or run as a resident daemon (managed mode is a systemd
 ## Build / test
 
 ```sh
-uv sync                                   # set up the venv (Python 3.14)
+uv sync                                   # set up the venv (Python 3.11)
 uv run pytest -q                          # unit tests + the scenario matrix
 uv run python -m evals.run                # replayable scoreboard (JSONL); the version gate
 uv run python -m compileall -q src evals  # quick syntax sweep

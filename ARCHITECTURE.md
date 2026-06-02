@@ -30,7 +30,7 @@ These were chosen after reading the three sibling CLIs in `~/project`
 
 | Decision | Choice | Why |
 |---|---|---|
-| Language / runtime | **Python ≥ 3.14**, uv, hatchling, `uv.lock` committed | meeting-asr is already on 3.14; uv + hatchling + src-layout is the house standard |
+| Language / runtime | **Python ≥ 3.11**, uv, hatchling, `uv.lock` committed | code is pure stdlib and needs only 3.11; published to PyPI, so the floor maximizes reach (vermin + a 3.11 test run confirm it). uv + hatchling + src-layout is the house standard |
 | Layout | **src-layout** `src/smart_autocommit/` | proxyctl / meeting-asr convention |
 | Dependencies | **zero runtime deps — pure stdlib** | BRIEF §5 "portable, easy to install, few deps". The OpenAI client is `urllib`, not `requests`/`openai`. proxyctl ships with one dep (pyyaml); JSON config lets us ship with none |
 | CLI framework | **hand-rolled argv dispatch** (proxyctl style), no argparse/click/typer | the command surface is tiny (`sac`, `sac init`, a handful of flags); a dispatch dict is the "data structure, not control flow" fit, and keeps deps at zero |
