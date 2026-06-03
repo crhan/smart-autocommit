@@ -8,6 +8,27 @@ All notable changes to this project are documented here. The format follows
 
 _Nothing yet._
 
+## [0.3.0] - 2026-06-03
+
+### Added
+- **Escalating research provider** (`research.provider` `type: "escalating"`): chat judges
+  the unknown path first, and **only a chat `track` is escalated** to the `agent` (pi) to
+  re-check by reading file contents; a chat `ignore`/`undetermined` is trusted as-is and the
+  agent is never spent. The rationale is the **asymmetric cost** of the two mistakes: a wrong
+  `track` writes junk into git history — a one-way door — while a wrong `ignore` only misses a
+  round (recoverable, warned, re-tried). So the costly content-reading agent is spent only on
+  the irreversible direction. Catches the case chat structurally cannot — a directory disguised
+  as source (e.g. an `api_client/` of `.py` files that are codegen output, the truth only in a
+  `# Code generated … DO NOT EDIT` header). Configured by composing the existing `chat` and
+  `agent` shapes inline; both build through the same dispatcher.
+- Eval scenarios `escalate_chat_ignore`, `escalate_rescue`, `escalate_agent_unavailable`, and
+  unit tests for the provider (matrix is now 20).
+
+### Security
+- The escalating provider's `agent` stage is the documented `agent`-researcher exception to the
+  "only stat/name-status reaches a model" guarantee (it reads file contents); its `chat` stage
+  is not. The guarantee's wording is unchanged — it still does **not** cover `agent`.
+
 ## [0.2.0] - 2026-06-03
 
 ### Changed
@@ -93,6 +114,7 @@ published to PyPI.
   runs a tool-using agent and is documented as outside this guarantee.)
 - All path-reading git commands use `-c core.quotepath=false`; push never `--force`s.
 
-[Unreleased]: https://github.com/crhan/smart-autocommit/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/crhan/smart-autocommit/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/crhan/smart-autocommit/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/crhan/smart-autocommit/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/crhan/smart-autocommit/releases/tag/v0.1.0

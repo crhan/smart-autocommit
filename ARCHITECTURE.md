@@ -55,7 +55,8 @@ src/smart_autocommit/
     ├── base.py            TextProvider / ResearchProvider ABCs + Null* + parse_decision
     ├── openai_compat.py   OpenAI-compatible HTTP via urllib (zero-dep)
     ├── command.py         bailian (bl), generic command, pi-style research agent
-    └── research_chat.py   chat-style research: gather read-only evidence → ask a TextProvider
+    ├── research_chat.py   chat-style research: gather read-only evidence → ask a TextProvider
+    └── research_escalating.py  chat first; escalate only a chat `track` to the agent
 ```
 
 Data flow per repo (`engine.process_repo`):
@@ -100,13 +101,22 @@ chain: **LLM → top-path template (`auto: update a, b, …`) → `auto: <repo> 
 This module is the single structural choke point for Gate 5: nothing else assembles repo
 changes for a model, and it never reads a diff body.
 
-**Unknown-path research** (`research.py`) — low frequency, only when gate 3 fires. Two
+**Unknown-path research** (`research.py`) — low frequency, only when gate 3 fires. Three
 provider shapes:
 - `agent` (e.g. `pi`): runs read-only tools in the repo itself, must end on
   `DECISION: track|ignore`.
 - `chat` (the open-source default): the engine gathers read-only evidence (size, file
   count, nested-repo/symlink detection, `git check-ignore`, a shallow listing) and a plain
   chat model judges it — no extra binary required.
+- `escalating` (`providers/research_escalating.py`): a *composition* — `chat` judges first,
+  and **only a chat `track` is escalated** to an `agent` to re-check by reading file
+  contents. The two mistakes are asymmetric in cost (a wrong `track` is a one-way door into
+  history; a wrong `ignore` only misses a round), so the costly content-reading agent is
+  spent only on the irreversible direction. The sub-providers are inline specs that build
+  through the same `build_research_provider` dispatcher. **Degradation:** if the agent can't
+  review during an escalation (missing/timeout/no `DECISION` → `None`), the provider returns
+  `None`, **never** chat's unreviewed `track` — so the cooldown can't freeze an unverified
+  judgement, and the path is retried next run (see §9).
 
 > **Gate-5 caveat for the `agent` researcher.** The chat researcher only ever sees the
 > metadata the engine gathers, so the "only filenames reach the LLM" guarantee holds. The

@@ -40,6 +40,13 @@ call a real model or network**; keep it that way.
   researcher is not). Don't extend the guarantee's wording to claim it covers `agent`.
 - **Unknown top-level paths default to EXCLUDED**, then researched. Never flip gate 3 to
   default-include.
+- **`escalating` research degrades to `None`, never a frozen `track`.** When chat says
+  `track` but the agent can't review (missing/timeout/no `DECISION`), the provider returns
+  `None` — *not* chat's unreviewed `track`. The engine records a decision into the research
+  cooldown only when it is non-`None`; returning `track` would freeze an *unverified*
+  judgement and stop the path being re-examined. `None` leaves it unrecorded and retried next
+  run, which is safe because research only ever *suggests*. Don't "helpfully" fall back to the
+  chat verdict on a failed escalation.
 - **Push never `--force`s.** Keep `classify_push` distinguishing diverged (error, keep
   local) from unreachable (warn, retry).
 

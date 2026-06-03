@@ -63,7 +63,14 @@
     "my-cli": { "type": "command", "command": ["my-llm", "--model", "{model}", "{prompt}"], "model": "x" },
 
     "//agent": "A pi-compatible coding agent that researches a path with READ-ONLY tools (no bash; the engine pre-supplies size/nested-repo/check-ignore facts).",
-    "pi": { "type": "agent", "command": ["pi"], "model": "qwen3.6-flash", "tools": "read,grep,find,ls" }
+    "pi": { "type": "agent", "command": ["pi"], "model": "qwen3.6-flash", "tools": "read,grep,find,ls" },
+
+    "//escalating": "Chat first (cheap, name-based); escalate ONLY a chat `track` to the pi agent, which re-checks by reading file contents. WHY asymmetric: a wrong `track` writes junk into git history (a one-way door, costly); a wrong `ignore` only misses a round (recoverable, warned, retried) — so spend the costly agent only on the irreversible direction. A chat `ignore` is trusted as-is. If the agent can't review (missing/timeout), the verdict degrades to undetermined and is retried next run — never a frozen, unverified `track`. Catches what chat structurally cannot: a dir disguised as source (e.g. codegen output whose truth is only in a `# Code generated … DO NOT EDIT` header). The `chat`/`agent` sub-specs are inline (not registry names).",
+    "escalate": {
+      "type": "escalating",
+      "chat": { "type": "chat", "text": { "type": "bailian", "model": "qwen3.6-flash" } },
+      "agent": { "type": "agent", "command": ["pi"], "model": "qwen3.6-flash", "tools": "read,grep,find,ls" }
+    }
   },
 
   "//repos": "Managed mode (`sac --all` / `sac --repo <name>`). Each entry needs name + path.",
