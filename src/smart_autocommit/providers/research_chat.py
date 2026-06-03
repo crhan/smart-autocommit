@@ -1,4 +1,8 @@
-"""Chat-style research provider — the open-source default (no coding agent needed).
+"""Chat-style research provider — the no-coding-agent fallback.
+
+Since v0.4.0 the owner default is the batch ``agent`` path; this remains for environments
+with no agent installed, and is what ``ResearchProvider.research_batch``'s default impl
+loops per-path. It judges from engine-gathered metadata only (never file contents).
 
 The engine cannot assume a tool-running agent like ``pi`` is installed, so this
 provider gathers the read-only evidence itself (size, file count, nested-repo /

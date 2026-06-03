@@ -8,6 +8,37 @@ All notable changes to this project are documented here. The format follows
 
 _Nothing yet._
 
+## [0.4.0] - 2026-06-03
+
+### Added
+- **Batch agentic research.** The engine now hands all of a round's unknown paths to the
+  research provider in ONE call (`research_batch`). With the `agent` provider that means a
+  single `pi` session judges every candidate, the agent deciding for itself how deep to
+  look at each (the prompt states there is *no required procedure* — the harness does the
+  work, not a hard-coded recipe). `parse_batch_decisions` extracts per-path verdicts from
+  the agent's free output (fenced-JSON primary, `TRACK/IGNORE <path>` fallback) and accepts
+  only paths from the candidate set, rejecting hallucinations and restoring the exact
+  original path (CJK / spaces / decoration survive). Non-agent providers fall back to a
+  per-path loop, so behaviour is unchanged for them.
+- **Auto-apply (`research.auto_apply`, default OFF).** Opt in and a confirmed verdict
+  updates sac's own rules, effective **next run**: `track` → known-paths (its files commit
+  next run), `ignore` → an auto-denylist held in repo-external state (gate 1 skips it; the
+  repo's `.gitignore` is never touched). Bounded for the one-way-door risk: a track-worthy
+  path holding sensitive-looking files (key/cert/`.env`) is **held for human review**, every
+  confirmed track still passes gates 1/2/4/6 next run, the next-run delay leaves a buffer,
+  and every applied change is written to an audit log (`audit/<repo>.jsonl`).
+
+### Changed
+- **Gate 3 matches known-paths by directory-boundary prefix** (`covered_by_known`): `src`
+  covers `src/main.py` but never `srcnew`. Identical to the old top-level behaviour for a
+  legacy known set, but lets a finer prefix (`docs/zh`, an auto-applied verdict) approve a
+  sub-path without trusting its whole top.
+
+### Deprecated
+- The `chat` and `escalating` research providers are **superseded** by the default agentic
+  batch path for environments with a coding agent. They are kept for back-compat (and for
+  open-source users with no agent installed), not removed.
+
 ## [0.3.0] - 2026-06-03
 
 ### Added
@@ -122,7 +153,8 @@ published to PyPI.
   runs a tool-using agent and is documented as outside this guarantee.)
 - All path-reading git commands use `-c core.quotepath=false`; push never `--force`s.
 
-[Unreleased]: https://github.com/crhan/smart-autocommit/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/crhan/smart-autocommit/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/crhan/smart-autocommit/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/crhan/smart-autocommit/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/crhan/smart-autocommit/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/crhan/smart-autocommit/releases/tag/v0.1.0

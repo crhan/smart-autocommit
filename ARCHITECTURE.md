@@ -80,7 +80,7 @@ load/seed known-paths
 |---|------|-------|----------|
 | 1 | denylist | `.gitignore` (git pre-filters) + optional engine glob `gates.denylist` | matched → skip |
 | 2 | nested repo | entry contains `.git` | → skip (a gitlink would pollute the parent) |
-| 3 | unknown top path | top segment ∉ known-paths set | → exclude + queue research (**the core safety gate**) |
+| 3 | unknown path | path not covered by any known-paths prefix (`covered_by_known`, directory-boundary) | → exclude + queue research (**the core safety gate**) |
 | 4 | dir size / file count | `du`/count of the **new entry itself** vs `max_dir_size_mb`/`max_dir_files` | over → skip |
 | 5 | sensitive files | structural: only `--stat`/`--name-status` reach the LLM; filename scan | warn (never block) |
 | 6 | bulk delete | staged `D` count vs `max_deletes` | over → abort + `git reset` |
@@ -101,22 +101,28 @@ chain: **LLM → top-path template (`auto: update a, b, …`) → `auto: <repo> 
 This module is the single structural choke point for Gate 5: nothing else assembles repo
 changes for a model, and it never reads a diff body.
 
-**Unknown-path research** (`research.py`) — low frequency, only when gate 3 fires. Three
-provider shapes:
-- `agent` (e.g. `pi`): runs read-only tools in the repo itself, must end on
-  `DECISION: track|ignore`.
-- `chat` (the open-source default): the engine gathers read-only evidence (size, file
-  count, nested-repo/symlink detection, `git check-ignore`, a shallow listing) and a plain
-  chat model judges it — no extra binary required.
-- `escalating` (`providers/research_escalating.py`): a *composition* — `chat` judges first,
-  and **only a chat `track` is escalated** to an `agent` to re-check by reading file
-  contents. The two mistakes are asymmetric in cost (a wrong `track` is a one-way door into
-  history; a wrong `ignore` only misses a round), so the costly content-reading agent is
-  spent only on the irreversible direction. The sub-providers are inline specs that build
-  through the same `build_research_provider` dispatcher. **Degradation:** if the agent can't
-  review during an escalation (missing/timeout/no `DECISION` → `None`), the provider returns
-  `None`, **never** chat's unreviewed `track` — so the cooldown can't freeze an unverified
-  judgement, and the path is retried next run (see §9).
+**Unknown-path research** (`research.py`) — low frequency, only when gate 3 fires. The
+engine collects the round's unknown paths and hands them to the provider in ONE
+`research_batch` call, **after** the commit/push (it never blocks a commit). Provider
+shapes:
+- `agent` (e.g. `pi`, the owner default): a single agent session judges every candidate,
+  deciding for itself how deep to look at each — the prompt gives the goal + read-only
+  tools and states there is *no required procedure*, so the harness investigates rather
+  than the prompt scripting a recipe. Verdicts come back as fenced JSON parsed by
+  `parse_batch_decisions`, which accepts only paths from the candidate set (rejecting
+  hallucination, restoring the exact original path incl. CJK / spaces).
+- `chat` / `escalating` (**superseded**, kept for back-compat and no-agent environments):
+  the per-path providers from earlier versions. `research_batch`'s default impl loops their
+  single-path `research`, so they still work — just without the agent's self-directed depth.
+
+**Auto-apply** (`research.auto_apply`, opt-in, default OFF). A confirmed verdict updates
+sac's own rules, effective **next run**: `track` → known-paths (a directory-boundary
+prefix), `ignore` → a repo-external auto-denylist enforced at gate 1 (the repo's
+`.gitignore` is never edited). Bounded against the one-way door: a track-worthy path with
+sensitive-looking files is **held for human review** (not auto-tracked), every confirmed
+track still clears gates 1/2/4/6 next run, the next-run delay leaves a buffer, and every
+change is written to an audit log (`audit/<repo>.jsonl`) for review/rollback. Off by
+default because letting an LLM steer what enters history is a decision to opt into.
 
 > **Gate-5 caveat for the `agent` researcher.** The chat researcher only ever sees the
 > metadata the engine gathers, so the "only filenames reach the LLM" guarantee holds. The

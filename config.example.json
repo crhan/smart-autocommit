@@ -29,13 +29,16 @@
     },
 
     "research": {
-      "//": "Unknown-path research writes a suggestion only; it never edits rules.",
+      "//": "Unknown-path research. Default: writes a suggestion only. With auto_apply on it updates the engine's OWN rules next run. It never edits the managed repo's .gitignore.",
       "enabled": true,
+      "//provider": "A coding-agent provider (see 'pi' below) judges all unknown paths in ONE batch session, reading file contents itself — recommended where an agent is installed. Without one, the 'default' chat researcher works off engine-gathered metadata.",
       "provider": "default",
       "timeout": 120,
       "skip_on_dry_run": true,
       "//cooldown_days": "Skip re-researching the same unknown path within this many days (0 = always re-research). Caps a long-lived unknown at one research run per window.",
-      "cooldown_days": 7
+      "cooldown_days": 7,
+      "//auto_apply": "OFF by default. When true, a confirmed verdict auto-updates rules (effective NEXT run): track -> known-paths, ignore -> an engine auto-denylist (repo-external; .gitignore untouched). Bounded: a path with sensitive-looking files is HELD for human review; auto-tracked paths still pass every other gate next run; each change is audited. Turning this on lets an LLM steer what enters git history — opt in deliberately.",
+      "auto_apply": false
     }
   },
 

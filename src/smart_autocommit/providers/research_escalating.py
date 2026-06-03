@@ -1,5 +1,9 @@
 """Escalating research provider — cheap chat first, the costly agent only when it matters.
 
+SUPERSEDED (v0.4.0): the default research path is now a single batch ``agent`` session that
+decides per-path how deep to look (ARCHITECTURE §5) — one self-directed agent subsumes this
+hard-coded two-stage escalation. Kept for back-compat; no longer the owner default.
+
 The two research routes have asymmetric blind spots *and* asymmetric costs, so the
 right policy is not "pick one" but "spend the expensive one only on the decision whose
 downside is irreversible".

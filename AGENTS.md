@@ -38,7 +38,8 @@ call a real model or network**; keep it that way.
   *Exception, documented:* the opt-in `agent` research provider runs a tool-using agent that
   can read file contents — it is deliberately outside this guarantee (the default `chat`
   researcher is not). Don't extend the guarantee's wording to claim it covers `agent`.
-- **Unknown top-level paths default to EXCLUDED**, then researched. Never flip gate 3 to
+- **Unknown paths default to EXCLUDED** — a path not covered by any known-paths prefix
+  (`covered_by_known`, directory-boundary), then researched. Never flip gate 3 to
   default-include.
 - **`escalating` research degrades to `None`, never a frozen `track`.** When chat says
   `track` but the agent can't review (missing/timeout/no `DECISION`), the provider returns
@@ -47,6 +48,14 @@ call a real model or network**; keep it that way.
   judgement and stop the path being re-examined. `None` leaves it unrecorded and retried next
   run, which is safe because research only ever *suggests*. Don't "helpfully" fall back to the
   chat verdict on a failed escalation.
+- **Auto-apply (`research.auto_apply`) is opt-in and bounded — don't widen it.** OFF by
+  default (turning it on lets an LLM verdict steer what enters history). Even on: (1) a
+  track-worthy path with sensitive-looking files is HELD for human review, never
+  auto-tracked; (2) an auto-applied `track` approves gate 3 ONLY — it still passes gates
+  1/2/4/6 next run and must never bypass them; (3) it takes effect NEXT run, never the same
+  run it is researched (the default-exclude buffer); (4) the `ignore` auto-denylist lives in
+  repo-EXTERNAL state — never edit the managed repo's `.gitignore`; (5) every applied change
+  is audited (`audit/<repo>.jsonl`). Only a definitive verdict applies — `None` never does.
 - **Push never `--force`s.** Keep `classify_push` distinguishing diverged (error, keep
   local) from unreachable (warn, retry).
 
