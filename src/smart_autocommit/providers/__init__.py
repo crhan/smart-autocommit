@@ -10,8 +10,11 @@ The engine talks to two kinds of provider, both fully degradable (any error →
     and prints the answer).
   * :class:`ResearchProvider` — investigates an unfamiliar path and returns a
     ``track``/``ignore`` suggestion. Built-ins: ``agent`` (a coding agent such as
-    ``pi`` that runs read-only tools itself) and ``chat`` (wraps a TextProvider:
-    the engine gathers read-only evidence deterministically, the model judges it).
+    ``pi`` that runs read-only tools itself), ``chat`` (wraps a TextProvider: the
+    engine gathers read-only evidence deterministically, the model judges it), and
+    ``escalating`` (chat first; escalate only a chat ``track`` to the agent to
+    re-check by reading file contents — spend the costly agent only on the
+    irreversible direction).
 
 Open-source default: an ``openai`` text provider configured from environment
 (``SAC_API_KEY``/``OPENAI_API_KEY`` etc.) plus a ``chat`` research provider — no
@@ -26,11 +29,16 @@ from .base import Decision, NullResearchProvider, NullTextProvider, ResearchProv
 from .command import AgentResearchProvider, BailianTextProvider, CommandTextProvider
 from .openai_compat import OpenAITextProvider
 from .research_chat import ChatResearchProvider
+from .research_escalating import EscalatingResearchProvider
 
 
 def build_text_provider(spec: dict[str, Any] | None) -> TextProvider:
     """Construct a text provider from a resolved provider spec, or a no-op."""
-    if not spec:
+    # A non-dict spec (e.g. a registry name a user mistakenly inlined as a `text`/`chat`
+    # sub-spec — those are resolved only at the top level, not nested) is treated as
+    # absent rather than allowed to crash `.get()`. Folds the malformed case into the
+    # absent case so no recursion site (chat.text, escalating.chat/agent) can raise.
+    if not spec or not isinstance(spec, dict):
         return NullTextProvider()
     kind = spec.get("type", "openai")
     if kind == "openai":
@@ -61,7 +69,11 @@ def build_research_provider(
     With no spec, fall back to a ``chat`` provider over ``text_provider`` if that
     text provider can actually talk to a model — otherwise a no-op.
     """
-    if not spec:
+    # A non-dict spec degrades like an absent one (never crashes `.get()`). This guards
+    # both the top level and the recursive `escalating` sub-specs: a user who inlines a
+    # registry name (e.g. `"chat": "bl"`) gets graceful degradation, not an AttributeError
+    # raised into the engine (the sub-specs are not resolved against the registry).
+    if not spec or not isinstance(spec, dict):
         if isinstance(text_provider, NullTextProvider):
             return NullResearchProvider()
         return ChatResearchProvider(text_provider)
@@ -71,6 +83,15 @@ def build_research_provider(
             command=spec.get("command", ["pi"]),
             model=spec.get("model", "qwen3.6-flash"),
             tools=spec.get("tools", "read,grep,find,ls"),
+        )
+    if kind == "escalating":
+        # The `chat`/`agent` sub-specs are inline (not registry names) and build
+        # through this same dispatcher — so an escalating provider is just a
+        # composition of the existing two research shapes. Omitting either falls back
+        # to its sensible default (chat over the parent text provider; pi agent).
+        return EscalatingResearchProvider(
+            chat=build_research_provider(spec.get("chat") or {"type": "chat"}, text_provider),
+            agent=build_research_provider(spec.get("agent") or {"type": "agent"}, text_provider),
         )
     if kind == "chat":
         inner = build_text_provider(spec.get("text")) if spec.get("text") else text_provider
@@ -105,6 +126,7 @@ __all__ = [
     "CommandTextProvider",
     "AgentResearchProvider",
     "ChatResearchProvider",
+    "EscalatingResearchProvider",
     "build_text_provider",
     "build_research_provider",
 ]
