@@ -123,11 +123,12 @@ def process_repo(settings: RepoSettings, *, dry_run: bool) -> RepoResult:
         #    pre-staged under an unknown top (an external process / aborted prior run),
         #    so the unknown-path safety gate can't be bypassed via the index.
         staged = gitcmd.staged_changes(repo)
-        approved = [c for c in staged if gitcmd.top_segment(c.path) in known]
+        approved = [c for c in staged if gates.covered_by_known(c.path, known)]
         approved_paths = [c.path for c in approved]
         res.staged_tops = sorted({gitcmd.top_segment(c.path) for c in approved})
 
-        intruder_tops = {gitcmd.top_segment(c.path) for c in staged} - known
+        intruder_tops = {gitcmd.top_segment(c.path) for c in staged
+                         if not gates.covered_by_known(c.path, known)}
         for seg in sorted(intruder_tops):
             res.skipped.setdefault(GATE_UNKNOWN, []).append(seg)
             unknown_tops.setdefault(seg, seg)

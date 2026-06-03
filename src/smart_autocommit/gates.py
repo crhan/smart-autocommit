@@ -114,6 +114,25 @@ def _matches_denylist(entry: str, patterns: tuple[str, ...]) -> bool:
     return False
 
 
+def covered_by_known(entry: str, known: set[str]) -> bool:
+    """True if ``entry`` is covered by an approved prefix in ``known``.
+
+    Directory-boundary match: ``src`` covers ``src`` and ``src/main.py`` but NOT
+    ``srcnew``. Both sides are normalised (trailing ``/`` stripped, whitespace
+    trimmed), so a legacy top-level known set (segments, no trailing slash) keeps
+    working unchanged — with only top-level segments this is identical to the old
+    ``top_segment(entry) in known``. Finer-grained prefixes (e.g. ``docs/zh``, an
+    auto-applied research verdict) let a sub-path be approved without trusting its
+    whole top.
+    """
+    e = entry.strip().rstrip("/")
+    for prefix in known:
+        p = prefix.strip().rstrip("/")
+        if p and (e == p or e.startswith(p + "/")):
+            return True
+    return False
+
+
 def classify_entry(
     repo: str | Path,
     entry: str,
@@ -133,9 +152,12 @@ def classify_entry(
     if os.path.isdir(abs_path) and os.path.exists(os.path.join(abs_path, ".git")):
         return EntryDecision(entry, seg, SKIP, GATE_NESTED, "nested git repo")
 
-    # Gate 3 — unknown top-level path: default-exclude, queue for research.
-    if seg not in known:
-        return EntryDecision(entry, seg, SKIP, GATE_UNKNOWN, "unknown top-level path")
+    # Gate 3 — unknown path: default-exclude, queue for research. "Known" means
+    # covered by an approved prefix (see covered_by_known). With a legacy top-level
+    # known set this is identical to the old `seg in known`; finer prefixes let a
+    # sub-path be approved without trusting its whole top.
+    if not covered_by_known(entry, known):
+        return EntryDecision(entry, seg, SKIP, GATE_UNKNOWN, "unknown path")
 
     # Gate 4 — directory-level size / file-count cap on the new entry itself.
     size, count = dir_size_and_count(abs_path)
@@ -182,6 +204,7 @@ __all__ = [
     "GateConfig",
     "EntryDecision",
     "dir_size_and_count",
+    "covered_by_known",
     "classify_entry",
     "gate_bulk_delete",
     "scan_sensitive",

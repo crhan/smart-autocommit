@@ -5,6 +5,8 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
+import pytest
+
 from smart_autocommit import gates
 from smart_autocommit.gates import (
     GATE_DENYLIST,
@@ -13,6 +15,7 @@ from smart_autocommit.gates import (
     GATE_UNKNOWN,
     STAGE,
     GateConfig,
+    covered_by_known,
 )
 from smart_autocommit.gitcmd import StagedChange
 
@@ -54,6 +57,47 @@ def test_gate3_unknown_top(tmp_path):
     (repo / "newdir" / "x").write_text("1")
     d = gates.classify_entry(repo, "newdir/", set(), GateConfig())
     assert d.gate == GATE_UNKNOWN
+
+
+@pytest.mark.parametrize(
+    "entry, known, expected",
+    [
+        # legacy top-level set (no trailing slash) — must behave exactly as before
+        ("src/main.py", {"src"}, True),
+        ("src", {"src"}, True),
+        ("srcnew/x", {"src"}, False),       # directory boundary: src must NOT cover srcnew
+        ("src-new/x", {"src"}, False),
+        ("tools/x", {"src", "docs"}, False),
+        ("x.py", set(), False),             # empty known covers nothing
+        # multi-level prefixes (auto-applied verdicts, the new capability)
+        ("docs/zh/guide.md", {"docs/zh"}, True),
+        ("docs/en/guide.md", {"docs/zh"}, False),   # sibling sub-dir not covered
+        ("a/b/c", {"a/b"}, True),
+        ("a/bc", {"a/b"}, False),            # boundary again, one level deeper
+        ("a/b", {"a/b/c"}, False),           # parent NOT covered by a deeper prefix
+        # trailing-slash normalisation on both sides
+        ("src/", {"src"}, True),
+        ("docs/zh/x", {"docs/zh/"}, True),
+        # non-ASCII and spaces survive verbatim
+        ("文档/中文.md", {"文档"}, True),
+        ("文档2/x", {"文档"}, False),
+        ("my dir/file.txt", {"my dir"}, True),
+    ],
+)
+def test_covered_by_known(entry, known, expected):
+    assert covered_by_known(entry, known) is expected
+
+
+def test_gate3_subpath_prefix_known(tmp_path):
+    # A multi-level prefix approves a sub-path without trusting its whole top.
+    repo = _mkrepo(tmp_path)
+    (repo / "docs" / "zh").mkdir(parents=True)
+    (repo / "docs" / "zh" / "g.md").write_text("x")
+    (repo / "docs" / "en").mkdir(parents=True)
+    (repo / "docs" / "en" / "g.md").write_text("x")
+    known = {"docs/zh"}
+    assert gates.classify_entry(repo, "docs/zh/g.md", known, GateConfig()).action == STAGE
+    assert gates.classify_entry(repo, "docs/en/g.md", known, GateConfig()).gate == GATE_UNKNOWN
 
 
 def test_gate4_oversized_by_count(tmp_path):
