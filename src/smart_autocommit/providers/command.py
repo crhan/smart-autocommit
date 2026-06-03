@@ -12,7 +12,7 @@ import os
 import subprocess
 
 from .. import _io
-from .base import Decision, ResearchProvider, TextProvider, parse_decision
+from .base import Decision, ResearchProvider, TextProvider, parse_batch_decisions, parse_decision
 from .research_chat import gather_evidence
 
 
@@ -134,6 +134,75 @@ class AgentResearchProvider(ResearchProvider):
             return None, f"agent command not found: {self.command[0]} (research skipped)"
         except Exception as exc:
             return None, f"agent research failed/timed out: {exc}"
+
+    def research_batch(
+        self, repo: str, paths: list[str], *, timeout: int = 120
+    ) -> dict[str, tuple[Decision, str]]:
+        """Judge ALL candidates in ONE pi session — the agent decides how deep to look
+        at each path itself (no hard-coded per-file procedure). Returns only the paths
+        it decided; omitted/undetermined ones are retried next run. Any failure (pi
+        missing, timeout, unparseable output) → ``{}`` → all retried. Never raises."""
+        if not paths:
+            return {}
+        evidence = {p: gather_evidence(repo, p) for p in paths}
+        prompt = _batch_research_prompt(repo, paths, evidence)
+        # One session for many candidates needs more wall-clock as the list grows;
+        # cap it so a stuck agent can't run forever (this is all post-commit anyway).
+        effective = min(max(timeout, 60 + 30 * len(paths)), 600)
+        try:
+            proc = subprocess.run(
+                [*self.command, "-p", prompt, "--model", self.model,
+                 "--thinking", "off", "--tools", self.tools, "--no-session"],
+                cwd=repo,
+                capture_output=True,
+                text=True,
+                timeout=effective,
+                stdin=subprocess.DEVNULL,  # pi print mode hangs waiting for stdin EOF
+                env={**os.environ, "PI_SKIP_VERSION_CHECK": "1", "PI_TELEMETRY": "0"},
+            )
+            raw = proc.stdout or ""
+            if proc.stderr.strip():
+                raw += "\n[stderr] " + proc.stderr
+        except FileNotFoundError:
+            _io.log(f"agent not found: {self.command[0]}, batch research skipped", "warn")
+            return {}
+        except Exception as exc:  # timeout etc. — degrade, never raise into the engine
+            _io.log(f"agent batch research failed/timed out: {exc}", "warn")
+            return {}
+        verdicts = parse_batch_decisions(raw, paths)
+        tail = raw.strip()[-1500:]
+        out: dict[str, tuple[Decision, str]] = {}
+        for path, (decision, reason) in verdicts.items():
+            detail = f"agent verdict: {decision} — {reason}\n\n--- batch session (tail) ---\n{tail}"
+            out[path] = (decision, detail)
+        return out
+
+
+def _batch_research_prompt(repo: str, paths: list[str], evidence: dict[str, str]) -> str:
+    blocks = "\n\n".join(f"### `{p}`\n{evidence[p]}" for p in paths)
+    return (
+        f"You are inside git repo `{repo}` (cwd is already there). The paths below are new "
+        "and NOT in this repo's known allowlist. For EACH one, decide whether git should "
+        "**track** it (real source / config / docs / assets worth versioning) or **ignore** "
+        "it (dependencies, build output, caches, runtime state, logs, nested repos, orphan "
+        "data).\n\n"
+        "You have READ-ONLY tools (read, grep, find, ls). Investigate however you judge best "
+        "— there is no required procedure. Trust the deterministic facts below where they "
+        "already settle a path; dig into the files only where they don't.\n\n"
+        f"## Candidates\n\n{blocks}\n\n"
+        "## How to answer\n\n"
+        "Use the tools as much as you need, then output your verdicts as a SINGLE fenced "
+        "JSON block and nothing after it:\n\n"
+        "```json\n"
+        '{"verdicts": [\n'
+        '  {"path": "<exact path from the list>", "decision": "track", "reason": "<short>"},\n'
+        '  {"path": "<exact path>", "decision": "ignore", "reason": "<short>"}\n'
+        "]}\n"
+        "```\n\n"
+        "Rules: use each path EXACTLY as written above (no leading `./`, no trailing slash, "
+        "keep spaces / non-ASCII verbatim); include every candidate once; if genuinely unsure "
+        "after looking, OMIT that path rather than guess — it will be revisited next time."
+    )
 
 
 def _research_prompt(repo: str, path: str, evidence: str) -> str:

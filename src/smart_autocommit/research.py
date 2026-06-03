@@ -42,23 +42,43 @@ def research_unknown(
     except Exception as exc:  # research must never block or delay a commit
         _io.log(f"[{name}] research failed for '{path}', skipping: {exc}", "warn")
         return None
+    record_research_block(name, path, decision, detail, size, count, now, state_key=state_key)
+    return decision
+
+
+def record_research_block(
+    name: str,
+    path: str,
+    decision: Decision,
+    detail: str,
+    size: int,
+    count: int,
+    when: datetime,
+    *,
+    state_key: str | None = None,
+):
+    """Append one markdown research block (suggestion + truncated detail) and log it.
+
+    Shared by the single-path :func:`research_unknown` and the engine's batch path, so
+    both write an identical, auditable record. Returns the log file path.
+    """
     suggestion = {"track": "**track**", "ignore": "**ignore**"}.get(decision, "**undetermined**")
     block = (
-        f"\n## {now.strftime('%Y-%m-%d %H:%M:%S')}  unknown top-level path: `{path}`\n"
+        f"\n## {when.strftime('%Y-%m-%d %H:%M:%S')}  unknown path: `{path}`\n"
         f"- size: {size / 1024 / 1024:.2f} MB / {count} files\n"
         f"- suggestion: {suggestion}\n"
         "<details><summary>research detail</summary>\n\n```\n"
         f"{detail[:4000]}\n"
         "```\n</details>\n"
     )
-    log_path = state.append_research(state_key or name, block, now)
+    log_path = state.append_research(state_key or name, block, when)
     # Routine by-design exclusion → info (the suggestion is recorded to the research
     # log file for audit; sac never edits rules itself). Not a stop-the-world signal.
     _io.log(
         f"[{name}] gate 3: unknown path '{path}' ({size / 1024 / 1024:.1f} MB / {count} files) "
         f"→ excluded this round; research suggests {suggestion.strip('*')}; logged to {log_path}"
     )
-    return decision
+    return log_path
 
 
 def warn_unknown(name: str, path: str, size: int, count: int) -> None:
@@ -86,4 +106,4 @@ def in_cooldown(prior: dict, cooldown_days: int, now: datetime) -> bool:
     return (now - last_dt).total_seconds() < cooldown_days * 86400
 
 
-__all__ = ["research_unknown", "warn_unknown", "in_cooldown"]
+__all__ = ["research_unknown", "record_research_block", "warn_unknown", "in_cooldown"]

@@ -262,8 +262,11 @@ def _research_unknowns(
     research_provider = build_research_provider(settings.research_provider, text_provider)
     seen = state.load_research_seen(settings.state_key)
     now = datetime.now()
+    sizes: dict[str, tuple[int, int]] = {}
+    to_research: list[str] = []
     for seg, _entry in sorted(unknown_tops.items()):
         size, count = gates.dir_size_and_count(os.path.join(settings.path, seg))
+        sizes[seg] = (size, count)
         if not settings.research_enabled:
             research.warn_unknown(settings.name, seg, size, count)
             res.research.append({"path": seg, "size": size, "count": count, "decision": None})
@@ -280,20 +283,33 @@ def _research_unknowns(
                 {"path": seg, "size": size, "count": count, "decision": decision, "cooldown": True}
             )
             continue
-        decision = research.research_unknown(
-            settings.path,
-            settings.name,
-            seg,
-            research_provider,
-            state_key=settings.state_key,
-            size=size,
-            count=count,
-            timeout=settings.research_timeout,
-            dry_run=dry_run,
-            skip_on_dry_run=settings.research_skip_on_dry_run,
+        if dry_run and settings.research_skip_on_dry_run:
+            _io.log(f"[{settings.name}] dry-run: skipping research for '{seg}'")
+            res.research.append({"path": seg, "size": size, "count": count, "decision": None})
+            continue
+        to_research.append(seg)
+
+    if not to_research:
+        return
+
+    # One batch session judges all remaining candidates; a tool-using agent looks at
+    # each as deep as it decides, a plain provider falls back to per-path research.
+    # Failure/timeout/omission → that path is absent or None → undetermined → retried.
+    verdicts = research_provider.research_batch(
+        settings.path, to_research, timeout=settings.research_timeout
+    )
+    for seg in to_research:
+        size, count = sizes[seg]
+        got = verdicts.get(seg)
+        if got is None:
+            decision, detail = None, "no verdict returned for this path (undetermined)"
+        else:
+            decision, detail = got
+        research.record_research_block(
+            settings.name, seg, decision, detail, size, count, now, state_key=settings.state_key
         )
-        # Only a definitive track/ignore starts the cooldown; a failed/undetermined
-        # research (provider down, no DECISION line) is left to retry next run.
+        # Only a definitive track/ignore starts the cooldown; an undetermined path
+        # (provider down, omitted, no DECISION) is left to retry next run.
         if not dry_run and decision is not None:
             state.record_research(settings.state_key, seg, decision, now)
         res.research.append({"path": seg, "size": size, "count": count, "decision": decision})

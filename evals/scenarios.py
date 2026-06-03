@@ -43,6 +43,16 @@ def _agent_stub(decision: str) -> dict:
             "command": ["sh", "-c", f"printf 'agent read the contents\\nDECISION: {decision}\\n'"]}
 
 
+def _agent_batch_stub(inner_json: str) -> dict:
+    """A pi-style agent stub for the BATCH path: emits a fenced JSON verdict block.
+
+    `inner_json` is the object after the fence (no single quotes — JSON uses double).
+    sh -c ignores the pi flags AgentResearchProvider.research_batch appends.
+    """
+    script = "printf '```json\\n%s\\n```\\n' '" + inner_json + "'"
+    return {"type": "agent", "command": ["sh", "-c", script]}
+
+
 # chat is decisive `ignore`; the agent is a `track` TRIPWIRE that must never run.
 ESCALATE_CHAT_IGNORE = {
     "type": "escalating",
@@ -431,6 +441,20 @@ def _escalate_agent_down(root: Path) -> RepoSettings:
     return build_settings(repo, "esc_agentdown", research_enabled=True, research_provider=ESCALATE_AGENT_DOWN)
 
 
+def _agent_batch_research(root: Path) -> RepoSettings:
+    repo = init_repo(root / "repo")
+    write(repo, "README.md")
+    commit_all(repo)
+    write(repo, "README.md", "changed\n")
+    write(repo, "datadir/blob.bin", "x\n")  # unknown top, judged in one batch session
+    return build_settings(
+        repo, "agentbatch", research_enabled=True,
+        research_provider=_agent_batch_stub(
+            '{"verdicts":[{"path":"datadir","decision":"ignore","reason":"orphan data dump"}]}'
+        ),
+    )
+
+
 def _denylist(root: Path) -> RepoSettings:
     repo = init_repo(root / "repo")
     write(repo, "README.md")
@@ -518,6 +542,10 @@ ALL_SCENARIOS: list[Scenario] = [
              _escalate_agent_down, Expect(ok=True, committed=True, skipped_gate="unknown",
                                          research_decisions={"mystery": None},
                                          research_seen_excludes="mystery")),
+    Scenario("agent_batch_research", "gate3",
+             "a pi-style agent judges unknown paths in one batch session (fenced JSON verdicts parsed)",
+             _agent_batch_research, Expect(ok=True, committed=True, skipped_gate="unknown",
+                                          research_decisions={"datadir": "ignore"})),
     Scenario("denylist", "gate1", "an engine denylist glob excludes a matching new file",
              _denylist, Expect(ok=True, committed=True, skipped_gate="denylist",
                               skipped_has=("denylist", "build.log"))),
