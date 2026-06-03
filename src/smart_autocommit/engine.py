@@ -2,7 +2,8 @@
 commit/push, all under a per-repo lock.
 
 Invariants (BRIEF §5):
-  * the LLM never blocks a commit — every LLM path degrades to the deterministic one;
+  * the LLM never blocks a commit — every LLM path degrades to the deterministic one,
+    and unknown-path research runs only after the commit/push completes;
   * unknown top-level paths default-EXCLUDE (miss a round rather than commit an
     unseen dir — git history is a one-way door);
   * push never uses ``--force``; a diverged remote keeps the local commit.
@@ -151,45 +152,44 @@ def process_repo(settings: RepoSettings, *, dry_run: bool) -> RepoResult:
 
         text_provider = build_text_provider(settings.message_provider)
 
-        # 6) Research unknown paths (post-gating; they are already excluded this round).
-        if unknown_tops:
-            _research_unknowns(settings, text_provider, unknown_tops, dry_run, res)
-
-        # 7) Anything approved to commit?
+        # 6) Commit message + commit + push, scoped to the approved set.
         if not approved:
             res.note = "no changes to commit"
             _io.log(f"[{name}] no changes to commit")
-            return res
+        else:
+            stat = gitcmd.staged_stat(repo, approved_paths)
+            msg, source = message.build_message(
+                repo,
+                text_provider,
+                changes=approved,
+                stat=stat,
+                enabled=settings.message_enabled,
+                language=settings.message_language,
+                prompt_template=settings.message_prompt,
+                timeout=settings.message_timeout,
+                prefix=settings.message_prefix,
+                trailer=settings.message_trailer,
+            )
+            res.message, res.message_source = msg, source
 
-        # 8) Commit message (LLM → template → auto), scoped to the approved set.
-        stat = gitcmd.staged_stat(repo, approved_paths)
-        msg, source = message.build_message(
-            repo,
-            text_provider,
-            changes=approved,
-            stat=stat,
-            enabled=settings.message_enabled,
-            language=settings.message_language,
-            prompt_template=settings.message_prompt,
-            timeout=settings.message_timeout,
-            prefix=settings.message_prefix,
-            trailer=settings.message_trailer,
-        )
-        res.message, res.message_source = msg, source
+            if dry_run:
+                _io.log(f"[{name}] DRY-RUN would commit {len(approved_paths)} path(s), "
+                        f"message=「{msg}」 (source={source})")
+                _io.log(f"[{name}] staged:\n{stat}")
+            else:
+                # Commit ONLY the approved paths; pre-staged intruders are never included.
+                gitcmd.git(repo, "commit", "--only", "-m", msg, "--", *approved_paths)
+                res.committed = True
+                _io.log(f"[{name}] ✓ committed: {msg}")
+                if settings.push:
+                    _push(settings, res)
 
-        if dry_run:
-            _io.log(f"[{name}] DRY-RUN would commit {len(approved_paths)} path(s), "
-                    f"message=「{msg}」 (source={source})")
-            _io.log(f"[{name}] staged:\n{stat}")
-            return res  # finally unstages sac's additions
-
-        # 9) Commit ONLY the approved paths; pre-staged intruders are never included.
-        gitcmd.git(repo, "commit", "--only", "-m", msg, "--", *approved_paths)
-        res.committed = True
-        _io.log(f"[{name}] ✓ committed: {msg}")
-
-        if settings.push:
-            _push(settings, res)
+        # 7) Research unknown paths LAST — only after the commit/push is done, so a
+        #    slow or agent-backed researcher can never block or delay a commit
+        #    (BRIEF §5: the LLM never blocks a commit). These paths were already
+        #    excluded by gate 3; research only produces a logged suggestion.
+        if unknown_tops:
+            _research_unknowns(settings, text_provider, unknown_tops, dry_run, res)
 
         return res
     finally:

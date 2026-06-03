@@ -326,6 +326,14 @@ def _research_decision(root: Path) -> RepoSettings:
     return build_settings(repo, "research", research_enabled=True, research_provider=RESEARCH_IGNORE)
 
 
+def _research_without_commit(root: Path) -> RepoSettings:
+    repo = init_repo(root / "repo")
+    write(repo, "README.md")
+    commit_all(repo)
+    write(repo, "vendor/lib.js", "x\n")  # unknown top, and NOTHING else changed
+    return build_settings(repo, "researchonly", research_enabled=True, research_provider=RESEARCH_IGNORE)
+
+
 def _denylist(root: Path) -> RepoSettings:
     repo = init_repo(root / "repo")
     write(repo, "README.md")
@@ -392,6 +400,10 @@ ALL_SCENARIOS: list[Scenario] = [
     Scenario("research_decision", "gate3", "an unknown path is researched into an ignore suggestion (not applied)",
              _research_decision, Expect(ok=True, committed=True, skipped_gate="unknown",
                                        research_decisions={"node_modules": "ignore"})),
+    Scenario("research_without_commit", "gate3",
+             "research still runs (after the commit stage) when there is nothing to commit",
+             _research_without_commit, Expect(ok=True, committed=False, note_contains="no changes",
+                                             research_decisions={"vendor": "ignore"})),
     Scenario("denylist", "gate1", "an engine denylist glob excludes a matching new file",
              _denylist, Expect(ok=True, committed=True, skipped_gate="denylist",
                               skipped_has=("denylist", "build.log"))),

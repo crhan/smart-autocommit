@@ -6,8 +6,8 @@ provider what it is and whether to track/ignore it. The result is recorded as a
 known-paths file. LLM judgement flip-flops; auto-applying it would pollute history
 or silently start tracking junk. A human (or an explicit confirm step) lands it.
 
-This step runs AFTER gating, on paths already excluded this round, so it can never
-block or delay a commit.
+This step runs AFTER the commit/push completes, on paths already excluded by gate 3,
+so a slow or agent-backed researcher can never block or delay a commit.
 """
 
 from __future__ import annotations
