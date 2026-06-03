@@ -17,6 +17,7 @@ Layout (``STATE_DIR`` defaults to ``~/.config/smart-autocommit``, override with
 
 from __future__ import annotations
 
+import json
 import os
 from datetime import datetime
 from pathlib import Path
@@ -84,6 +85,40 @@ def append_research(name: str, block: str, when: datetime | None = None) -> Path
     return path
 
 
+# ── research cooldown (skip re-researching a known unknown path) ──────────────
+def research_seen_file(name: str) -> Path:
+    return state_dir() / "research" / f"{name}.seen.json"
+
+
+def load_research_seen(name: str) -> dict[str, dict]:
+    """``{unknown_path: {"decision": "track"|"ignore"|None, "last": ISO8601}}``.
+
+    Records which unknown paths were already researched and when, so the engine can
+    skip re-researching the same path every run. A missing/corrupt file → empty map
+    (research simply runs — the safe direction).
+    """
+    path = research_seen_file(name)
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def record_research(name: str, path_seg: str, decision: str | None, when: datetime) -> None:
+    """Remember that ``path_seg`` was researched at ``when`` with ``decision``."""
+    seen = load_research_seen(name)
+    seen[path_seg] = {"decision": decision, "last": when.isoformat(timespec="seconds")}
+    f = research_seen_file(name)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(
+        json.dumps(seen, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+
+
 __all__ = [
     "state_dir",
     "default_config_path",
@@ -93,4 +128,7 @@ __all__ = [
     "load_known_paths",
     "save_known_paths",
     "append_research",
+    "research_seen_file",
+    "load_research_seen",
+    "record_research",
 ]

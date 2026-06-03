@@ -44,7 +44,13 @@ BUILT_IN_DEFAULTS: dict = {
         # adds an `Auto-committed-by:` line with engine version + host.
         "prefix": "auto(sac): ", "trailer": True,
     },
-    "research": {"enabled": True, "timeout": 120, "skip_on_dry_run": True, "provider": None},
+    "research": {
+        "enabled": True, "timeout": 120, "skip_on_dry_run": True, "provider": None,
+        # Skip re-researching the same unknown top-level path within this many days
+        # (avoids re-investigating + re-logging a long-lived unknown every run).
+        # 0 disables the cooldown.
+        "cooldown_days": 7,
+    },
 }
 
 
@@ -69,6 +75,7 @@ class RepoSettings:
     research_enabled: bool
     research_timeout: int
     research_skip_on_dry_run: bool
+    research_cooldown_days: int
     research_provider: dict | None
 
 
@@ -160,6 +167,7 @@ class Config:
             research_enabled=bool(res.get("enabled", True)),
             research_timeout=int(res.get("timeout", 120)),
             research_skip_on_dry_run=bool(res.get("skip_on_dry_run", True)),
+            research_cooldown_days=int(res.get("cooldown_days", 7)),
             research_provider=self._resolve_provider(res.get("provider"), default_env=False),
         )
 

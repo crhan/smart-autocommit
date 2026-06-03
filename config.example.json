@@ -33,7 +33,9 @@
       "enabled": true,
       "provider": "default",
       "timeout": 120,
-      "skip_on_dry_run": true
+      "skip_on_dry_run": true,
+      "//cooldown_days": "Skip re-researching the same unknown path within this many days (0 = always re-research). Caps a long-lived unknown at one research run per window.",
+      "cooldown_days": 7
     }
   },
 

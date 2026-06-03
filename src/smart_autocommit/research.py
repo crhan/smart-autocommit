@@ -69,4 +69,21 @@ def warn_unknown(name: str, path: str, size: int, count: int) -> None:
     )
 
 
-__all__ = ["research_unknown", "warn_unknown"]
+def in_cooldown(prior: dict, cooldown_days: int, now: datetime) -> bool:
+    """True if a prior research record is recent enough to skip re-researching.
+
+    ``cooldown_days <= 0`` disables the cooldown (always re-research).
+    """
+    if cooldown_days <= 0:
+        return False
+    last = prior.get("last")
+    if not last:
+        return False
+    try:
+        last_dt = datetime.fromisoformat(last)
+    except (ValueError, TypeError):
+        return False
+    return (now - last_dt).total_seconds() < cooldown_days * 86400
+
+
+__all__ = ["research_unknown", "warn_unknown", "in_cooldown"]

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
+from datetime import datetime
 
 from . import _io, gates, gitcmd, message, research, state
 from .config import RepoSettings
@@ -258,24 +259,42 @@ def _research_unknowns(
     res: RepoResult,
 ) -> None:
     research_provider = build_research_provider(settings.research_provider, text_provider)
+    seen = state.load_research_seen(settings.state_key)
+    now = datetime.now()
     for seg, _entry in sorted(unknown_tops.items()):
         size, count = gates.dir_size_and_count(os.path.join(settings.path, seg))
-        if settings.research_enabled:
-            decision = research.research_unknown(
-                settings.path,
-                settings.name,
-                seg,
-                research_provider,
-                state_key=settings.state_key,
-                size=size,
-                count=count,
-                timeout=settings.research_timeout,
-                dry_run=dry_run,
-                skip_on_dry_run=settings.research_skip_on_dry_run,
-            )
-        else:
+        if not settings.research_enabled:
             research.warn_unknown(settings.name, seg, size, count)
-            decision = None
+            res.research.append({"path": seg, "size": size, "count": count, "decision": None})
+            continue
+        # Cooldown: a path with a recent definitive suggestion is not re-researched —
+        # caps a long-lived unknown at one research run per cooldown window instead of
+        # one per timer tick, and stops the research log from growing unbounded.
+        prior = seen.get(seg)
+        if not dry_run and prior and research.in_cooldown(prior, settings.research_cooldown_days, now):
+            decision = prior.get("decision")
+            _io.log(f"[{settings.name}] gate 3: unknown path '{seg}' already researched "
+                    f"(suggests {decision or 'undetermined'}); within cooldown, skipping re-research")
+            res.research.append(
+                {"path": seg, "size": size, "count": count, "decision": decision, "cooldown": True}
+            )
+            continue
+        decision = research.research_unknown(
+            settings.path,
+            settings.name,
+            seg,
+            research_provider,
+            state_key=settings.state_key,
+            size=size,
+            count=count,
+            timeout=settings.research_timeout,
+            dry_run=dry_run,
+            skip_on_dry_run=settings.research_skip_on_dry_run,
+        )
+        # Only a definitive track/ignore starts the cooldown; a failed/undetermined
+        # research (provider down, no DECISION line) is left to retry next run.
+        if not dry_run and decision is not None:
+            state.record_research(settings.state_key, seg, decision, now)
         res.research.append({"path": seg, "size": size, "count": count, "decision": decision})
 
 
