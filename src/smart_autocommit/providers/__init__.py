@@ -70,7 +70,7 @@ def build_research_provider(
         return AgentResearchProvider(
             command=spec.get("command", ["pi"]),
             model=spec.get("model", "qwen3.6-flash"),
-            tools=spec.get("tools", "read,bash,grep,find,ls"),
+            tools=spec.get("tools", "read,grep,find,ls"),
         )
     if kind == "chat":
         inner = build_text_provider(spec.get("text")) if spec.get("text") else text_provider

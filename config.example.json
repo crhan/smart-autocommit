@@ -62,8 +62,8 @@
     "//command": "Any argv that turns a prompt into text. {prompt}/{model} are substituted; without {prompt} the prompt is piped on stdin.",
     "my-cli": { "type": "command", "command": ["my-llm", "--model", "{model}", "{prompt}"], "model": "x" },
 
-    "//agent": "A pi-compatible coding agent that researches a path with read-only tools.",
-    "pi": { "type": "agent", "command": ["pi"], "model": "qwen3.6-flash", "tools": "read,bash,grep,find,ls" }
+    "//agent": "A pi-compatible coding agent that researches a path with READ-ONLY tools (no bash; the engine pre-supplies size/nested-repo/check-ignore facts).",
+    "pi": { "type": "agent", "command": ["pi"], "model": "qwen3.6-flash", "tools": "read,grep,find,ls" }
   },
 
   "//repos": "Managed mode (`sac --all` / `sac --repo <name>`). Each entry needs name + path.",

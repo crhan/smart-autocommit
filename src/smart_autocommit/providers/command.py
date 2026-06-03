@@ -13,6 +13,7 @@ import subprocess
 
 from .. import _io
 from .base import Decision, ResearchProvider, TextProvider, parse_decision
+from .research_chat import gather_evidence
 
 
 class BailianTextProvider(TextProvider):
@@ -91,19 +92,29 @@ class CommandTextProvider(TextProvider):
 class AgentResearchProvider(ResearchProvider):
     """A pi-compatible coding agent that investigates a path with read-only tools.
 
+    The toolset is read-only by default (``read,grep,find,ls`` — **no** ``bash``): an
+    unattended timer must never be able to spawn an agent with shell write access. The
+    deterministic facts a shell would otherwise gather (size, file count, nested-repo /
+    symlink detection, ``git check-ignore``) are computed by the engine and handed to
+    the agent in the prompt, so dropping ``bash`` costs no signal — the agent only reads
+    files / lists the tree to judge track vs ignore.
+
     Hard-won contract:
       * ``stdin=DEVNULL`` — pi's ``-p`` (print) mode deadlocks waiting for piped
         stdin EOF otherwise;
       * the prompt forces a final ``DECISION: track|ignore`` line we parse back.
+
+    Per AGENTS.md this provider is the documented exception to the stat-only rule (it
+    can read file *contents*); the default ``chat`` researcher is not.
     """
 
-    def __init__(self, command: list[str], model: str, tools: str = "read,bash,grep,find,ls"):
+    def __init__(self, command: list[str], model: str, tools: str = "read,grep,find,ls"):
         self.command = command
         self.model = model
         self.tools = tools
 
     def research(self, repo: str, path: str, *, timeout: int = 120) -> tuple[Decision, str]:
-        prompt = _research_prompt(repo, path)
+        prompt = _research_prompt(repo, path, gather_evidence(repo, path))
         try:
             proc = subprocess.run(
                 [*self.command, "-p", prompt, "--model", self.model,
@@ -125,14 +136,14 @@ class AgentResearchProvider(ResearchProvider):
             return None, f"agent research failed/timed out: {exc}"
 
 
-def _research_prompt(repo: str, path: str) -> str:
+def _research_prompt(repo: str, path: str, evidence: str) -> str:
     return (
         f"You are in git repo `{repo}` (cwd is already here). A new top-level path "
-        f"`{path}` is not in the known allowlist.\n"
-        "Use READ-ONLY tools (ls/du/file/cat/git status/git check-ignore) to find out what "
-        "it is: a nested git repo? a symlink? runtime state or cache? a third-party "
-        "dependency? real config or source code? Note its size, file count, change "
-        "frequency, and relationships.\n"
+        f"`{path}` is not in the known allowlist. Deterministic facts gathered for you:\n\n"
+        f"{evidence}\n\n"
+        "Use the READ-ONLY tools (read/ls/grep/find) to look closer if needed — read a "
+        "few files, list the tree — and judge what it is: runtime state or cache? a "
+        "third-party dependency? a nested repo? real config or source worth versioning?\n"
         "Then decide whether git should **track** it or **ignore** it, with a one-line reason.\n"
         "The LAST line of your output MUST be exactly `DECISION: track` or `DECISION: ignore`."
     )
