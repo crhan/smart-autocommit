@@ -8,6 +8,27 @@ All notable changes to this project are documented here. The format follows
 
 _Nothing yet._
 
+## [0.2.0] - 2026-06-03
+
+### Changed
+- **Unknown-path research now runs after the commit/push, never before.** It used to be
+  invoked before the commit, so a slow or agent-backed researcher delayed the very commit it
+  must never block. The researched paths are already excluded by gate 3, so research only
+  produces a logged suggestion — it no longer gates commit timing.
+- **The default `agent` research toolset drops `bash`** (now `read,grep,find,ls`). bash is a
+  write-capable shell; an unattended timer must not be able to spawn an agent with shell
+  access. The deterministic facts a shell would gather (size, file count, nested-repo/symlink,
+  `git check-ignore`) are pre-computed by the engine and supplied in the prompt, so removing
+  bash costs no signal.
+
+### Added
+- **Research cooldown** (`research.cooldown_days`, default 7): a path with a recent definitive
+  track/ignore suggestion is not re-researched, capping a long-lived unknown at one research
+  run per window instead of one per timer tick — and stopping the research log from growing
+  unbounded. Recorded in `research/<repo>.seen.json`; a failed/undetermined research is not
+  recorded (so it retries next run); the cooldown is bypassed on dry-run.
+- Eval scenarios `research_without_commit` and `research_cooldown` (matrix is now 17).
+
 ## [0.1.0] - 2026-06-02
 
 First open-source release — a from-scratch, tested rewrite of the single-file prototype,
@@ -72,5 +93,6 @@ published to PyPI.
   runs a tool-using agent and is documented as outside this guarantee.)
 - All path-reading git commands use `-c core.quotepath=false`; push never `--force`s.
 
-[Unreleased]: https://github.com/crhan/smart-autocommit/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/crhan/smart-autocommit/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/crhan/smart-autocommit/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/crhan/smart-autocommit/releases/tag/v0.1.0
