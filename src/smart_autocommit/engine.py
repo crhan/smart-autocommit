@@ -293,8 +293,12 @@ def _research_unknowns(
         prior = seen.get(seg)
         if not dry_run and prior and research.in_cooldown(prior, settings.research_cooldown_days, now):
             decision = prior.get("decision")
+            if prior.get("reason") == "sensitive":
+                note = "held for review (sensitive files)"
+            else:
+                note = f"suggests {decision or 'undetermined'}"
             _io.log(f"[{settings.name}] gate 3: unknown path '{seg}' already researched "
-                    f"(suggests {decision or 'undetermined'}); within cooldown, skipping re-research")
+                    f"({note}); within cooldown, skipping re-research")
             res.research.append(
                 {"path": seg, "size": size, "count": count, "decision": decision, "cooldown": True}
             )

@@ -130,9 +130,11 @@ default because letting an LLM steer what enters history is a decision to opt in
 > *outside* that guarantee — it may read file contents while investigating, and its output
 > is recorded to the research log. It is opt-in; use it only where that is acceptable.
 
-Research **records a suggestion + warning only**; it never edits `.gitignore` or
-known-paths. LLM judgement flip-flops, and auto-applying it would pollute history or
-silently start tracking junk. A human (or a future explicit confirm step) lands it.
+By default research **records a suggestion + warning only** — advisory, a human lands it.
+With `research.auto_apply` (opt-in, see above) a confirmed verdict updates known-paths /
+the auto-denylist, but it still **never edits the managed repo's `.gitignore`**, takes
+effect only next run, and holds sensitive paths for review. LLM judgement flip-flops, so
+auto-apply stays off by default and bounded when on.
 
 ## 6. Three-layer config
 

@@ -1,13 +1,15 @@
 """Unknown-path research (LLM intervention point #2).
 
-When gate 3 excludes an unfamiliar top-level path, we *optionally* ask a research
-provider what it is and whether to track/ignore it. The result is recorded as a
-**suggestion + warning only** — the engine never auto-edits ``.gitignore`` or the
-known-paths file. LLM judgement flip-flops; auto-applying it would pollute history
-or silently start tracking junk. A human (or an explicit confirm step) lands it.
+When gate 3 excludes an unfamiliar path, the engine asks a research provider what it is
+and whether to track/ignore it (in one batch call — see ``engine._research_unknowns``).
+The verdict is recorded as a suggestion in the research log. By default it is **advisory
+only**; with ``research.auto_apply`` (opt-in) a confirmed verdict also updates the
+engine's own rules (track → known-paths, ignore → an auto-denylist) — but never the
+managed repo's ``.gitignore``, and a path with sensitive-looking files is held for human
+review.
 
-This step runs AFTER the commit/push completes, on paths already excluded by gate 3,
-so a slow or agent-backed researcher can never block or delay a commit.
+This step runs AFTER the commit/push completes, on paths already excluded by gate 3, so a
+slow or agent-backed researcher can never block or delay a commit.
 """
 
 from __future__ import annotations
@@ -15,35 +17,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from . import _io, state
-from .providers.base import Decision, ResearchProvider
-
-
-def research_unknown(
-    repo: str,
-    name: str,
-    path: str,
-    provider: ResearchProvider,
-    *,
-    state_key: str | None = None,
-    size: int,
-    count: int,
-    timeout: int = 120,
-    dry_run: bool = False,
-    skip_on_dry_run: bool = True,
-) -> Decision:
-    """Investigate one unfamiliar path, append a research-log block, return the suggestion."""
-    if dry_run and skip_on_dry_run:
-        _io.log(f"[{name}] dry-run: skipping research for '{path}'")
-        return None
-
-    now = datetime.now()
-    try:
-        decision, detail = provider.research(repo, path, timeout=timeout)
-    except Exception as exc:  # research must never block or delay a commit
-        _io.log(f"[{name}] research failed for '{path}', skipping: {exc}", "warn")
-        return None
-    record_research_block(name, path, decision, detail, size, count, now, state_key=state_key)
-    return decision
+from .providers.base import Decision
 
 
 def record_research_block(
@@ -106,4 +80,4 @@ def in_cooldown(prior: dict, cooldown_days: int, now: datetime) -> bool:
     return (now - last_dt).total_seconds() < cooldown_days * 86400
 
 
-__all__ = ["research_unknown", "record_research_block", "warn_unknown", "in_cooldown"]
+__all__ = ["record_research_block", "warn_unknown", "in_cooldown"]

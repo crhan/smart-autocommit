@@ -72,3 +72,27 @@ def test_auto_apply_off_by_default_does_not_apply(tmp_path, monkeypatch):
     )
     process_repo(settings, dry_run=False)
     assert not gates.covered_by_known("mylib", state.load_known_paths("aaoff") or set())
+
+
+def test_auto_apply_writes_audit_trail(tmp_path, monkeypatch):
+    monkeypatch.setenv("SMART_AUTOCOMMIT_STATE", str(tmp_path / "state"))
+    repo = init_repo(tmp_path / "repo")
+    write(repo, "README.md", "hi\n")
+    commit_all(repo)
+    write(repo, "README.md", "hi\nmore\n")
+    write(repo, "mylib/core.py", "x\n")
+    settings = _settings(repo, "aaaudit", '{"verdicts":[{"path":"mylib","decision":"track"}]}')
+    process_repo(settings, dry_run=False)
+    audit = state.audit_file("aaaudit")
+    assert audit.exists()
+    text = audit.read_text()
+    assert "mylib" in text and "track" in text  # the applied change is auditable
+
+
+def test_dedupe_prefixes_collapses_to_minimal_cover():
+    from smart_autocommit.engine import _dedupe_prefixes
+
+    assert _dedupe_prefixes({"src", "src/python", "src/go"}) == {"src"}  # shallower subsumes
+    assert _dedupe_prefixes({"src", "docs", "lib"}) == {"src", "docs", "lib"}  # unrelated kept
+    assert _dedupe_prefixes({"src", "srcnew"}) == {"src", "srcnew"}  # boundary respected
+    assert _dedupe_prefixes({"a/b", "a/b/c", "a/bc"}) == {"a/b", "a/bc"}  # mixed
