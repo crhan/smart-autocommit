@@ -133,19 +133,47 @@ def covered_by_known(entry: str, known: set[str]) -> bool:
     return False
 
 
+def has_sensitive_files(path: str | Path) -> bool:
+    """True if ``path`` (file or dir) contains a file whose basename looks secret-bearing.
+
+    Pre-gate for auto-tracking: a path holding a key/cert/.env is held for human review
+    rather than auto-added to known-paths (an auto-tracked secret would land in history
+    and be pushed). Walks the entry, skips ``.git``, and returns on the first hit so a
+    large tree exits early.
+    """
+    p = Path(path)
+    if p.is_file() or p.is_symlink():
+        return any(fnmatch.fnmatch(p.name, pat) for pat in SENSITIVE_GLOBS)
+    for root, dirs, files in os.walk(p):
+        if ".git" in dirs:
+            dirs.remove(".git")
+        for name in files:
+            if any(fnmatch.fnmatch(name, pat) for pat in SENSITIVE_GLOBS):
+                return True
+    return False
+
+
 def classify_entry(
     repo: str | Path,
     entry: str,
     known: set[str],
     cfg: GateConfig,
+    auto_denylist: tuple[str, ...] | set[str] = (),
 ) -> EntryDecision:
-    """Run gates 1–4 on a single untracked entry. Pure given the filesystem."""
+    """Run gates 1–4 on a single untracked entry. Pure given the filesystem.
+
+    ``auto_denylist`` is the set of path prefixes the engine auto-excluded from prior
+    research ``ignore`` verdicts; it is checked alongside the config denylist in gate 1
+    (passed in rather than baked into the frozen ``cfg`` so gates stay side-effect-free).
+    """
     seg = top_segment(entry)
     abs_path = os.path.join(str(repo), entry.rstrip("/"))
 
-    # Gate 1 — engine-side denylist (defense-in-depth atop .gitignore).
+    # Gate 1 — denylist (config globs + auto-applied ignore verdicts), atop .gitignore.
     if cfg.denylist and _matches_denylist(entry, cfg.denylist):
         return EntryDecision(entry, seg, SKIP, GATE_DENYLIST, "matches denylist pattern")
+    if auto_denylist and covered_by_known(entry, set(auto_denylist)):
+        return EntryDecision(entry, seg, SKIP, GATE_DENYLIST, "auto-applied ignore (research)")
 
     # Gate 2 — nested repo: a path containing .git would become a gitlink, and an
     # empty nested repo makes `git add` fatal.
@@ -205,6 +233,7 @@ __all__ = [
     "EntryDecision",
     "dir_size_and_count",
     "covered_by_known",
+    "has_sensitive_files",
     "classify_entry",
     "gate_bulk_delete",
     "scan_sensitive",

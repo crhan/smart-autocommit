@@ -89,6 +89,8 @@ def process_repo(settings: RepoSettings, *, dry_run: bool) -> RepoResult:
         return res
 
     known = _known_or_seed(repo, settings.state_key, name)
+    # Paths the engine auto-excluded from prior research `ignore` verdicts (gate 1).
+    auto_denylist = state.load_auto_denylist(settings.state_key)
     # The user's pre-existing index — sac must commit none of it implicitly and
     # restore it untouched if this run does not commit.
     pre_staged = {c.path for c in gitcmd.staged_changes(repo)}
@@ -98,9 +100,9 @@ def process_repo(settings: RepoSettings, *, dry_run: bool) -> RepoResult:
         gitcmd.git(repo, "add", "-u")
 
         # 2) Run gates 1–4 over each untracked entry.
-        unknown_tops: dict[str, str] = {}  # seg -> representative entry
+        unknown_tops: dict[str, str] = {}  # candidate path -> representative entry
         for entry in gitcmd.untracked_entries(repo):
-            decision = gates.classify_entry(repo, entry, known, settings.gates)
+            decision = gates.classify_entry(repo, entry, known, settings.gates, auto_denylist)
             if decision.action == STAGE:
                 try:
                     gitcmd.git(repo, "add", "--", decision.entry)
@@ -111,7 +113,10 @@ def process_repo(settings: RepoSettings, *, dry_run: bool) -> RepoResult:
                 continue
             res.skipped.setdefault(decision.gate, []).append(decision.entry)
             if decision.gate == GATE_UNKNOWN:
-                unknown_tops.setdefault(decision.top, decision.entry)
+                # Candidate keyed by the concrete entry (a git-collapsed dir like
+                # `api_client/` → `api_client`), so auto-apply can approve/deny exactly
+                # that path. For a brand-new top this equals its top segment.
+                unknown_tops.setdefault(decision.entry.rstrip("/"), decision.entry)
             elif decision.gate == GATE_NESTED:
                 _io.log(f"[{name}] gate 2: skipped nested repo '{decision.entry}'")
             elif decision.gate == GATE_OVERSIZED:
@@ -243,6 +248,17 @@ def _unstage_sac_additions(repo: str, pre_staged: set[str]) -> None:
         gitcmd.git(repo, "reset", "-q", "--", *added, check=False)
 
 
+def _dedupe_prefixes(prefixes: set[str]) -> set[str]:
+    """Collapse a prefix set to the minimal cover: drop any prefix already covered by a
+    shallower one (``src`` makes ``src/python`` redundant), keeping known-paths from
+    growing unbounded as auto-apply accretes verdicts."""
+    out: set[str] = set()
+    for p in sorted(prefixes, key=len):  # shallowest first
+        if not gates.covered_by_known(p, out):
+            out.add(p)
+    return out
+
+
 def _known_or_seed(repo: str, state_key: str, name: str) -> set[str]:
     known = state.load_known_paths(state_key)
     if known is None:
@@ -298,6 +314,10 @@ def _research_unknowns(
     verdicts = research_provider.research_batch(
         settings.path, to_research, timeout=settings.research_timeout
     )
+    apply = settings.research_auto_apply and not dry_run
+    to_track: set[str] = set()
+    to_ignore: set[str] = set()
+    audit: list[dict] = []
     for seg in to_research:
         size, count = sizes[seg]
         got = verdicts.get(seg)
@@ -308,11 +328,47 @@ def _research_unknowns(
         research.record_research_block(
             settings.name, seg, decision, detail, size, count, now, state_key=settings.state_key
         )
+
+        # Auto-apply (opt-in): a confirmed verdict updates the engine's own rules,
+        # taking effect NEXT run. track is held back if the path holds sensitive-looking
+        # files (an auto-tracked secret would land in history + be pushed).
+        applied: str | None = None
+        if apply and decision == "track":
+            if gates.has_sensitive_files(os.path.join(settings.path, seg)):
+                _io.log(f"[{settings.name}] research: '{seg}' looks track-worthy but holds "
+                        "sensitive-looking files — NOT auto-tracking, left for human review", "warn")
+                state.record_research(settings.state_key, seg, None, now, reason="sensitive")
+                res.research.append({"path": seg, "size": size, "count": count,
+                                     "decision": None, "held": "sensitive"})
+                continue
+            to_track.add(seg)
+            applied = "track→known"
+        elif apply and decision == "ignore":
+            to_ignore.add(seg)
+            applied = "ignore→denylist"
+
         # Only a definitive track/ignore starts the cooldown; an undetermined path
         # (provider down, omitted, no DECISION) is left to retry next run.
         if not dry_run and decision is not None:
             state.record_research(settings.state_key, seg, decision, now)
-        res.research.append({"path": seg, "size": size, "count": count, "decision": decision})
+        entry = {"path": seg, "size": size, "count": count, "decision": decision}
+        if applied:
+            entry["applied"] = applied
+            audit.append({"path": seg, "decision": decision, "applied": applied})
+        res.research.append(entry)
+
+    # Persist the rule changes once (taking effect next run), with an audit breadcrumb.
+    if to_track:
+        merged = _dedupe_prefixes((state.load_known_paths(settings.state_key) or set()) | to_track)
+        state.save_known_paths(settings.state_key, merged)
+        _io.log(f"[{settings.name}] research: auto-added to known-paths (effective next run): "
+                f"{', '.join(sorted(to_track))}")
+    if to_ignore:
+        state.save_auto_denylist(settings.state_key,
+                                 state.load_auto_denylist(settings.state_key) | to_ignore)
+        _io.log(f"[{settings.name}] research: auto-added to denylist: {', '.join(sorted(to_ignore))}")
+    for rec in audit:
+        state.append_audit(settings.state_key, rec, now)
 
 
 __all__ = ["RepoResult", "process_repo", "process_repo_locked"]

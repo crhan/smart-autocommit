@@ -126,6 +126,7 @@ def build_settings(
     branch: str = "main",
     gates: dict | None = None,
     language: str = "en",
+    research_auto_apply: bool = False,
 ) -> RepoSettings:
     """Resolve real :class:`RepoSettings` through the real config layering."""
     defaults: dict = {
@@ -139,7 +140,7 @@ def build_settings(
             "provider": message_provider or STUB_MESSAGE,
         },
         "research": {"enabled": research_enabled, "skip_on_dry_run": True,
-                     "provider": research_provider},
+                     "provider": research_provider, "auto_apply": research_auto_apply},
     }
     if gates:
         defaults["gates"] = gates
@@ -162,6 +163,8 @@ class Expect:
     skipped_has: tuple[str, str] | None = None  # (gate, substring of an entry)
     research_decisions: dict[str, str | None] | None = None
     research_seen_excludes: str | None = None  # path must NOT be frozen into the cooldown (retryable)
+    known_after_includes: str | None = None  # auto-apply added this to known-paths (next-run)
+    denylist_after_includes: str | None = None  # auto-apply added this to the auto-denylist
     sensitive_has: str | None = None
     note_contains: str | None = None
     commits_unchanged: bool = False  # repo HEAD count must equal the pre-run count
@@ -207,6 +210,18 @@ def check(
                 f"{expect.research_seen_excludes!r} must NOT be recorded in the cooldown "
                 f"(an undetermined verdict is retryable), but seen.json has {seen}"
             )
+    if expect.known_after_includes is not None:
+        from smart_autocommit import gates, state
+        known = state.load_known_paths(state_key) or set()
+        if not gates.covered_by_known(expect.known_after_includes, known):
+            fails.append(f"{expect.known_after_includes!r} should be covered by known-paths "
+                         f"after auto-apply, got {sorted(known)}")
+    if expect.denylist_after_includes is not None:
+        from smart_autocommit import gates, state
+        dl = state.load_auto_denylist(state_key)
+        if not gates.covered_by_known(expect.denylist_after_includes, dl):
+            fails.append(f"{expect.denylist_after_includes!r} should be in the auto-denylist "
+                         f"after auto-apply, got {sorted(dl)}")
     if expect.sensitive_has and not any(expect.sensitive_has in s for s in result.sensitive):
         fails.append(f"sensitive should flag {expect.sensitive_has!r}, got {result.sensitive}")
     if expect.note_contains and expect.note_contains not in (result.note or ""):
@@ -455,6 +470,49 @@ def _agent_batch_research(root: Path) -> RepoSettings:
     )
 
 
+def _autoapply_track(root: Path) -> RepoSettings:
+    repo = init_repo(root / "repo")
+    write(repo, "README.md")
+    commit_all(repo)
+    write(repo, "README.md", "changed\n")
+    write(repo, "mylib/core.py", "def f():\n    return 1\n")  # unknown; agent says track
+    return build_settings(
+        repo, "aatrack", research_enabled=True, research_auto_apply=True,
+        research_provider=_agent_batch_stub(
+            '{"verdicts":[{"path":"mylib","decision":"track","reason":"hand-written source"}]}'
+        ),
+    )
+
+
+def _autoapply_ignore(root: Path) -> RepoSettings:
+    repo = init_repo(root / "repo")
+    write(repo, "README.md")
+    commit_all(repo)
+    write(repo, "README.md", "changed\n")
+    write(repo, "junkcache/x.bin", "x\n")  # unknown; agent says ignore
+    return build_settings(
+        repo, "aaignore", research_enabled=True, research_auto_apply=True,
+        research_provider=_agent_batch_stub(
+            '{"verdicts":[{"path":"junkcache","decision":"ignore","reason":"runtime cache"}]}'
+        ),
+    )
+
+
+def _autoapply_sensitive_held(root: Path) -> RepoSettings:
+    repo = init_repo(root / "repo")
+    write(repo, "README.md")
+    commit_all(repo)
+    write(repo, "README.md", "changed\n")
+    write(repo, "vault/id_rsa", "PRIVATE KEY\n")  # sensitive file inside the unknown dir
+    write(repo, "vault/settings.py", "x\n")
+    return build_settings(
+        repo, "aasens", research_enabled=True, research_auto_apply=True,
+        research_provider=_agent_batch_stub(
+            '{"verdicts":[{"path":"vault","decision":"track","reason":"looks like config"}]}'
+        ),
+    )
+
+
 def _denylist(root: Path) -> RepoSettings:
     repo = init_repo(root / "repo")
     write(repo, "README.md")
@@ -546,6 +604,19 @@ ALL_SCENARIOS: list[Scenario] = [
              "a pi-style agent judges unknown paths in one batch session (fenced JSON verdicts parsed)",
              _agent_batch_research, Expect(ok=True, committed=True, skipped_gate="unknown",
                                           research_decisions={"datadir": "ignore"})),
+    Scenario("auto_apply_track", "gate3",
+             "auto-apply on: a track verdict adds the path to known-paths (effective next run)",
+             _autoapply_track, Expect(ok=True, committed=True, skipped_gate="unknown",
+                                     research_decisions={"mylib": "track"}, known_after_includes="mylib")),
+    Scenario("auto_apply_ignore", "gate3",
+             "auto-apply on: an ignore verdict adds the path to the engine's auto-denylist",
+             _autoapply_ignore, Expect(ok=True, committed=True, skipped_gate="unknown",
+                                      research_decisions={"junkcache": "ignore"},
+                                      denylist_after_includes="junkcache")),
+    Scenario("auto_apply_sensitive_held", "gate3",
+             "auto-apply on: a track verdict is HELD (not applied) when the path holds sensitive files",
+             _autoapply_sensitive_held, Expect(ok=True, committed=True, skipped_gate="unknown",
+                                              research_decisions={"vault": None})),
     Scenario("denylist", "gate1", "an engine denylist glob excludes a matching new file",
              _denylist, Expect(ok=True, committed=True, skipped_gate="denylist",
                               skipped_has=("denylist", "build.log"))),

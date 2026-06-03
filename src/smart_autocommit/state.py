@@ -107,16 +107,69 @@ def load_research_seen(name: str) -> dict[str, dict]:
     return data if isinstance(data, dict) else {}
 
 
-def record_research(name: str, path_seg: str, decision: str | None, when: datetime) -> None:
-    """Remember that ``path_seg`` was researched at ``when`` with ``decision``."""
+def record_research(
+    name: str, path_seg: str, decision: str | None, when: datetime, reason: str | None = None
+) -> None:
+    """Remember that ``path_seg`` was researched at ``when`` with ``decision``.
+
+    ``reason`` (e.g. ``"sensitive"``) records *why* an undetermined verdict was
+    reached, so a path held back by the sensitive-file gate gets a cooldown entry
+    (``decision=None`` + reason) and is not re-researched every single run.
+    """
     seen = load_research_seen(name)
-    seen[path_seg] = {"decision": decision, "last": when.isoformat(timespec="seconds")}
+    entry = {"decision": decision, "last": when.isoformat(timespec="seconds")}
+    if reason:
+        entry["reason"] = reason
+    seen[path_seg] = entry
     f = research_seen_file(name)
     f.parent.mkdir(parents=True, exist_ok=True)
     f.write_text(
         json.dumps(seen, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
     )
+
+
+# ── auto-applied ignore rules (repo-EXTERNAL; never touches the repo's .gitignore) ──
+_DENYLIST_HEADER = "# auto-applied ignore verdicts (research). engine-managed; remove a line to undo."
+
+
+def auto_denylist_file(name: str) -> Path:
+    return state_dir() / "denylist" / f"{name}.txt"
+
+
+def load_auto_denylist(name: str) -> set[str]:
+    """Paths the engine auto-excluded from a research ``ignore`` verdict (empty if none)."""
+    path = auto_denylist_file(name)
+    if not path.exists():
+        return set()
+    out: set[str] = set()
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line and not line.startswith("#"):
+            out.add(line)
+    return out
+
+
+def save_auto_denylist(name: str, paths: set[str]) -> None:
+    path = auto_denylist_file(name)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    body = "\n".join(sorted(paths))
+    path.write_text(f"{_DENYLIST_HEADER}\n{body}\n", encoding="utf-8")
+
+
+# ── audit trail for every auto-applied rule change (so a human can review / undo) ──
+def audit_file(name: str) -> Path:
+    return state_dir() / "audit" / f"{name}.jsonl"
+
+
+def append_audit(name: str, record: dict, when: datetime | None = None) -> Path:
+    """Append one JSON line describing an auto-applied change (rollback breadcrumb)."""
+    path = audit_file(name)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    rec = {"ts": (when or datetime.now()).isoformat(timespec="seconds"), **record}
+    with open(path, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(rec, ensure_ascii=False, sort_keys=True) + "\n")
+    return path
 
 
 __all__ = [
@@ -131,4 +184,9 @@ __all__ = [
     "research_seen_file",
     "load_research_seen",
     "record_research",
+    "auto_denylist_file",
+    "load_auto_denylist",
+    "save_auto_denylist",
+    "audit_file",
+    "append_audit",
 ]

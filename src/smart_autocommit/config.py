@@ -50,6 +50,13 @@ BUILT_IN_DEFAULTS: dict = {
         # (avoids re-investigating + re-logging a long-lived unknown every run).
         # 0 disables the cooldown.
         "cooldown_days": 7,
+        # Auto-apply the research verdict to the engine's own rules (track → known-paths,
+        # ignore → auto-denylist), taking effect NEXT run. OFF by default: it lets an LLM
+        # verdict steer what enters history (a one-way door), so it is opt-in. Even on, it
+        # is bounded — every confirmed track still passes gates 1/2/4/6 next run, a path
+        # with sensitive-looking files is held for human review, and every change is
+        # audited. Never blocks a commit (applied after commit/push).
+        "auto_apply": False,
     },
 }
 
@@ -76,6 +83,7 @@ class RepoSettings:
     research_timeout: int
     research_skip_on_dry_run: bool
     research_cooldown_days: int
+    research_auto_apply: bool
     research_provider: dict | None
 
 
@@ -168,6 +176,7 @@ class Config:
             research_timeout=int(res.get("timeout", 120)),
             research_skip_on_dry_run=bool(res.get("skip_on_dry_run", True)),
             research_cooldown_days=int(res.get("cooldown_days", 7)),
+            research_auto_apply=bool(res.get("auto_apply", False)),
             research_provider=self._resolve_provider(res.get("provider"), default_env=False),
         )
 
