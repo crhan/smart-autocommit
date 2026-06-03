@@ -24,6 +24,14 @@ _Nothing yet._
 - Eval scenarios `escalate_chat_ignore`, `escalate_rescue`, `escalate_agent_unavailable`, and
   unit tests for the provider (matrix is now 20).
 
+### Fixed
+- **`parse_decision` tolerates markdown/list decoration** around the `DECISION:` marker
+  (e.g. `**DECISION: ignore**`, `- DECISION: track`). A real `pi` run was observed judging a
+  codegen package `ignore` correctly but wrapping the marker in markdown bold, which the old
+  strict `startswith("DECISION:")` silently missed → the verdict degraded to undetermined and
+  the path would be re-researched on every run. Affects every research provider (chat/agent/
+  escalating), not just the new one.
+
 ### Security
 - The escalating provider's `agent` stage is the documented `agent`-researcher exception to the
   "only stat/name-status reaches a model" guarantee (it reads file contents); its `chat` stage
