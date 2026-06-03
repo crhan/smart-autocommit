@@ -77,6 +77,13 @@ def in_cooldown(prior: dict, cooldown_days: int, now: datetime) -> bool:
         last_dt = datetime.fromisoformat(last)
     except (ValueError, TypeError):
         return False
+    # Records written before timestamps carried a zone are naive; `now` is aware.
+    # Normalise both to local-aware so the subtraction never throws on a naive/aware
+    # mix — an old naive `last` is simply read back as local time.
+    if now.tzinfo is None:
+        now = now.astimezone()
+    if last_dt.tzinfo is None:
+        last_dt = last_dt.astimezone()
     return (now - last_dt).total_seconds() < cooldown_days * 86400
 
 

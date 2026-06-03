@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
-from datetime import datetime
 
 from . import _io, gates, gitcmd, message, research, state
 from .config import RepoSettings
@@ -277,7 +276,7 @@ def _research_unknowns(
 ) -> None:
     research_provider = build_research_provider(settings.research_provider, text_provider)
     seen = state.load_research_seen(settings.state_key)
-    now = datetime.now()
+    now = state.local_now()
     sizes: dict[str, tuple[int, int]] = {}
     to_research: list[str] = []
     for seg, _entry in sorted(unknown_tops.items()):

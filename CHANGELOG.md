@@ -8,6 +8,16 @@ All notable changes to this project are documented here. The format follows
 
 _Nothing yet._
 
+## [0.4.1] - 2026-06-03
+
+### Fixed
+- **Persisted timestamps now carry a timezone offset.** The audit trail's `ts` and the
+  research cooldown's `last` were written with a naive `datetime.now()` (e.g.
+  `2026-06-03T22:01:45`) — ambiguous across DST and hosts. They are now stamped
+  local-aware (`…+08:00`) from a single `state.local_now()` source. `in_cooldown`
+  normalises naive *and* aware values before subtracting, so existing cooldown records
+  keep working (read back as local time) and no state migration is needed.
+
 ## [0.4.0] - 2026-06-03
 
 ### Added

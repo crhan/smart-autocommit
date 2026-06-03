@@ -23,6 +23,18 @@ from datetime import datetime
 from pathlib import Path
 
 
+def local_now() -> datetime:
+    """Timezone-aware 'now' in the local zone (e.g. ``…+08:00``).
+
+    Timestamps that get persisted into machine-read state — the cooldown ``last``
+    and the audit ``ts`` — must carry an offset. A naive ``datetime.now()``
+    serialises to ``2026-06-03T22:01:45`` with no zone, which is ambiguous across
+    DST/hosts *and* makes the cooldown subtraction throw ``TypeError`` the moment a
+    naive value meets an aware one. ``.astimezone()`` stamps the local offset.
+    """
+    return datetime.now().astimezone()
+
+
 def state_dir() -> Path:
     """Resolved at call time so tests can point ``$SMART_AUTOCOMMIT_STATE`` at tmp."""
     override = os.environ.get("SMART_AUTOCOMMIT_STATE")
@@ -42,7 +54,7 @@ def known_paths_file(name: str) -> Path:
 
 
 def research_log_file(name: str, when: datetime | None = None) -> Path:
-    day = (when or datetime.now()).strftime("%Y%m%d")
+    day = (when or local_now()).strftime("%Y%m%d")
     return state_dir() / "research" / f"{name}-{day}.md"
 
 
@@ -166,13 +178,14 @@ def append_audit(name: str, record: dict, when: datetime | None = None) -> Path:
     """Append one JSON line describing an auto-applied change (rollback breadcrumb)."""
     path = audit_file(name)
     path.parent.mkdir(parents=True, exist_ok=True)
-    rec = {"ts": (when or datetime.now()).isoformat(timespec="seconds"), **record}
+    rec = {"ts": (when or local_now()).isoformat(timespec="seconds"), **record}
     with open(path, "a", encoding="utf-8") as fh:
         fh.write(json.dumps(rec, ensure_ascii=False, sort_keys=True) + "\n")
     return path
 
 
 __all__ = [
+    "local_now",
     "state_dir",
     "default_config_path",
     "known_paths_file",
