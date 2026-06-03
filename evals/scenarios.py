@@ -33,6 +33,38 @@ RESEARCH_TRACK = {
     "text": {"type": "command", "command": ["printf", "%s", "real config\nDECISION: track"]},
 }
 
+# ── escalating-provider stubs ────────────────────────────────────────────────
+# An agent sub-provider stub: `AgentResearchProvider` appends pi-specific flags
+# (`-p <prompt> --model … --tools … --no-session`) to `command`. Wrapping the stub in
+# `sh -c '<script>'` makes those trailing args harmless positional params ($0,$1,…) the
+# script ignores, so it deterministically prints a fixed DECISION regardless of flags.
+def _agent_stub(decision: str) -> dict:
+    return {"type": "agent",
+            "command": ["sh", "-c", f"printf 'agent read the contents\\nDECISION: {decision}\\n'"]}
+
+
+# chat is decisive `ignore`; the agent is a `track` TRIPWIRE that must never run.
+ESCALATE_CHAT_IGNORE = {
+    "type": "escalating",
+    "chat": {"type": "chat",
+             "text": {"type": "command", "command": ["printf", "%s", "cache by its name\nDECISION: ignore"]}},
+    "agent": _agent_stub("track"),
+}
+# chat is fooled into `track`; the agent reads contents and OVERRIDES to `ignore`.
+ESCALATE_RESCUE = {
+    "type": "escalating",
+    "chat": {"type": "chat",
+             "text": {"type": "command", "command": ["printf", "%s", "looks like a python pkg\nDECISION: track"]}},
+    "agent": _agent_stub("ignore"),
+}
+# chat says `track`; the agent binary does not exist → undetermined (not a frozen track).
+ESCALATE_AGENT_DOWN = {
+    "type": "escalating",
+    "chat": {"type": "chat",
+             "text": {"type": "command", "command": ["printf", "%s", "looks like source\nDECISION: track"]}},
+    "agent": {"type": "agent", "command": ["sac-no-such-agent-binary-xyz"]},
+}
+
 
 # ── git test helpers ─────────────────────────────────────────────────────────
 def _git(repo: str | Path, *args: str) -> str:
@@ -119,12 +151,15 @@ class Expect:
     skipped_gate: str | None = None
     skipped_has: tuple[str, str] | None = None  # (gate, substring of an entry)
     research_decisions: dict[str, str | None] | None = None
+    research_seen_excludes: str | None = None  # path must NOT be frozen into the cooldown (retryable)
     sensitive_has: str | None = None
     note_contains: str | None = None
     commits_unchanged: bool = False  # repo HEAD count must equal the pre-run count
 
 
-def check(expect: Expect, result: RepoResult, repo: Path, commits_before: int) -> list[str]:
+def check(
+    expect: Expect, result: RepoResult, repo: Path, commits_before: int, state_key: str = ""
+) -> list[str]:
     fails: list[str] = []
 
     def eq(label: str, want: object, got: object) -> None:
@@ -154,6 +189,14 @@ def check(expect: Expect, result: RepoResult, repo: Path, commits_before: int) -
         for path, decision in expect.research_decisions.items():
             if got.get(path) != decision:
                 fails.append(f"research[{path}]: expected {decision!r}, got {got.get(path)!r}")
+    if expect.research_seen_excludes is not None:
+        from smart_autocommit import state
+        seen = state.load_research_seen(state_key)
+        if expect.research_seen_excludes in seen:
+            fails.append(
+                f"{expect.research_seen_excludes!r} must NOT be recorded in the cooldown "
+                f"(an undetermined verdict is retryable), but seen.json has {seen}"
+            )
     if expect.sensitive_has and not any(expect.sensitive_has in s for s in result.sensitive):
         fails.append(f"sensitive should flag {expect.sensitive_has!r}, got {result.sensitive}")
     if expect.note_contains and expect.note_contains not in (result.note or ""):
@@ -192,7 +235,9 @@ def run_scenario(scenario: Scenario) -> ScenarioResult:
             settings = scenario.build(root)
             commits_before = log_count(Path(settings.path))
             result = process_repo(settings, dry_run=scenario.dry_run)
-            failures = check(scenario.expect, result, Path(settings.path), commits_before)
+            failures = check(
+                scenario.expect, result, Path(settings.path), commits_before, settings.state_key
+            )
             return ScenarioResult(scenario.id, not failures, failures, result.as_dict())
         finally:
             if prev_state is None:
@@ -356,6 +401,36 @@ def _research_cooldown(root: Path) -> RepoSettings:
     return build_settings(repo, "cooldown", research_enabled=True, research_provider=RESEARCH_TRACK)
 
 
+def _escalate_chat_ignore(root: Path) -> RepoSettings:
+    repo = init_repo(root / "repo")
+    write(repo, "README.md")
+    commit_all(repo)
+    write(repo, "README.md", "changed\n")
+    write(repo, "cachedir/blob.bin", "x\n")  # unknown top a chat `ignore` resolves on sight
+    return build_settings(repo, "esc_ignore", research_enabled=True, research_provider=ESCALATE_CHAT_IGNORE)
+
+
+def _escalate_rescue(root: Path) -> RepoSettings:
+    repo = init_repo(root / "repo")
+    write(repo, "README.md")
+    commit_all(repo)
+    write(repo, "README.md", "changed\n")
+    # Looks like a Python SDK package by its names → chat would `track`; the agent stub
+    # plays the role of having read the codegen header and overrides to `ignore`.
+    write(repo, "api_client/__init__.py", "x\n")
+    write(repo, "api_client/users.py", "# Code generated by openapi-generator. DO NOT EDIT.\n")
+    return build_settings(repo, "esc_rescue", research_enabled=True, research_provider=ESCALATE_RESCUE)
+
+
+def _escalate_agent_down(root: Path) -> RepoSettings:
+    repo = init_repo(root / "repo")
+    write(repo, "README.md")
+    commit_all(repo)
+    write(repo, "README.md", "changed\n")
+    write(repo, "mystery/thing.py", "x\n")  # chat says track; agent binary is missing
+    return build_settings(repo, "esc_agentdown", research_enabled=True, research_provider=ESCALATE_AGENT_DOWN)
+
+
 def _denylist(root: Path) -> RepoSettings:
     repo = init_repo(root / "repo")
     write(repo, "README.md")
@@ -430,6 +505,19 @@ ALL_SCENARIOS: list[Scenario] = [
              "a path researched within the cooldown is not re-researched (recorded suggestion reused)",
              _research_cooldown, Expect(ok=True, committed=True,
                                        research_decisions={"vendor": "ignore"})),
+    Scenario("escalate_chat_ignore", "gate3",
+             "escalating: a chat `ignore` is trusted; the agent (a track tripwire) is never consulted",
+             _escalate_chat_ignore, Expect(ok=True, committed=True, skipped_gate="unknown",
+                                          research_decisions={"cachedir": "ignore"})),
+    Scenario("escalate_rescue", "gate3",
+             "escalating: chat says track, the agent reads contents and overrides to ignore (the rescue)",
+             _escalate_rescue, Expect(ok=True, committed=True, skipped_gate="unknown",
+                                     research_decisions={"api_client": "ignore"})),
+    Scenario("escalate_agent_unavailable", "gate3",
+             "escalating: chat track + agent unavailable → undetermined, NOT frozen into cooldown (retryable)",
+             _escalate_agent_down, Expect(ok=True, committed=True, skipped_gate="unknown",
+                                         research_decisions={"mystery": None},
+                                         research_seen_excludes="mystery")),
     Scenario("denylist", "gate1", "an engine denylist glob excludes a matching new file",
              _denylist, Expect(ok=True, committed=True, skipped_gate="denylist",
                               skipped_has=("denylist", "build.log"))),
