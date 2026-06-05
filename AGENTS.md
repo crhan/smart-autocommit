@@ -93,6 +93,12 @@ call a real model or network**; keep it that way.
 - **`config.normalize_legacy` must stay pure** (returns a new dict) — the central `defaults`
   and each repo entry are normalized separately and merged; mutating the input would leak
   across repos.
+- **CI tool versions: pin them; Action major aliases aren't guaranteed.** `uvx <tool>`
+  floats to the newest release — a fresh ruff rule turned CI red once. ruff is now pinned in
+  `[dependency-groups]` and run via `uv run ruff`, not `uvx`. And when bumping a GitHub
+  Action don't infer `@vN` from `releases/latest`: `astral-sh/setup-uv` ships only a `v6`/`v7`
+  major alias (no `@v8`, just concrete `v8.x` tags). Verify with
+  `gh api repos/<owner>/<repo>/git/ref/tags/vN` before pinning.
 
 ## Commit / PR
 
