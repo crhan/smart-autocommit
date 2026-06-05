@@ -49,7 +49,7 @@ def test_auto_apply_ignore_takes_effect_next_run(tmp_path, monkeypatch):
     settings = _settings(repo, "aae2ei", '{"verdicts":[{"path":"junk","decision":"ignore"}]}')
 
     # Round 1: junk is unknown → excluded, auto-added to the denylist.
-    r1 = process_repo(settings, dry_run=False)
+    process_repo(settings, dry_run=False)
     assert "junk" in state.load_auto_denylist("aae2ei")
 
     # Round 2: junk now hits gate 1 (denylist) — skipped, not re-researched into known.
