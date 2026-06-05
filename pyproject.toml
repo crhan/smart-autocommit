@@ -36,7 +36,10 @@ Source = "https://github.com/crhan/smart-autocommit"
 Changelog = "https://github.com/crhan/smart-autocommit/blob/main/CHANGELOG.md"
 
 [dependency-groups]
-dev = ["pytest>=8.0"]
+# ruff is pinned (not `uvx ruff`, which floats to latest) so a new upstream rule
+# can never turn a green CI red without us choosing to upgrade. Locked to 0.15.x:
+# patch fixes flow in, minor bumps (which add rules) don't until we bump on purpose.
+dev = ["pytest>=8.0", "ruff>=0.15.16,<0.16"]
 
 [build-system]
 requires = ["hatchling"]
