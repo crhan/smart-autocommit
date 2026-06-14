@@ -42,6 +42,29 @@ def local_now() -> datetime:
     return datetime.now().astimezone()
 
 
+def _xdg_dir(xdg_var: str, default_base: Path) -> Path:
+    """Resolve ``<base>/smart-autocommit`` honouring ``$SMART_AUTOCOMMIT_STATE``.
+
+    Resolution order, evaluated at call time so the env override is honoured
+    per-process:
+
+    1. ``$SMART_AUTOCOMMIT_STATE`` — collapses config+state into one dir (tests
+       point it at a tmpdir; also the old single-location layout).
+    2. ``$xdg_var`` (e.g. ``XDG_STATE_HOME``) — *only if absolute*. The XDG Base
+       Dir spec mandates ignoring a relative value; honouring one would resolve
+       state relative to CWD (the managed repo) and re-introduce exactly the
+       pollution this module exists to avoid.
+    3. ``default_base`` (``~/.local/state`` or ``~/.config``).
+    """
+    override = os.environ.get("SMART_AUTOCOMMIT_STATE")
+    if override:
+        return Path(override).expanduser()
+    xdg = os.environ.get(xdg_var)
+    xdg_path = Path(xdg).expanduser() if xdg else None
+    base = xdg_path if xdg_path and xdg_path.is_absolute() else default_base
+    return base / "smart-autocommit"
+
+
 def state_dir() -> Path:
     """Runtime state (known-paths, locks, research, denylist, audit).
 
@@ -49,31 +72,17 @@ def state_dir() -> Path:
     **not** under the config dir. Otherwise managing ``~/.config`` (or any dotfiles
     repo that happens to contain the sac config) would pick up the engine's own
     churning state on every run — the very pollution this module promises to avoid.
-    ``$SMART_AUTOCOMMIT_STATE`` overrides everything (tests point it at a tmpdir;
-    also collapses config+state into one dir for the old single-location layout).
-    Resolved at call time so the env override is honoured per-process.
     """
-    override = os.environ.get("SMART_AUTOCOMMIT_STATE")
-    if override:
-        return Path(override).expanduser()
-    xdg = os.environ.get("XDG_STATE_HOME")
-    base = Path(xdg).expanduser() if xdg else Path.home() / ".local" / "state"
-    return base / "smart-autocommit"
+    return _xdg_dir("XDG_STATE_HOME", Path.home() / ".local" / "state")
 
 
 def config_dir() -> Path:
     """Where ``config.json`` lives — ``$XDG_CONFIG_HOME`` (default ``~/.config``).
 
     Separate from :func:`state_dir` so config is editable/committable while runtime
-    state stays out of any managed repo. ``$SMART_AUTOCOMMIT_STATE`` overrides (keeps
-    the old single-dir layout and lets tests isolate config + state together).
+    state stays out of any managed repo.
     """
-    override = os.environ.get("SMART_AUTOCOMMIT_STATE")
-    if override:
-        return Path(override).expanduser()
-    xdg = os.environ.get("XDG_CONFIG_HOME")
-    base = Path(xdg).expanduser() if xdg else Path.home() / ".config"
-    return base / "smart-autocommit"
+    return _xdg_dir("XDG_CONFIG_HOME", Path.home() / ".config")
 
 
 def default_config_path() -> Path:

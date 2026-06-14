@@ -16,6 +16,8 @@ All notable changes to this project are documented here. The format follows
   `$SMART_AUTOCOMMIT_STATE` still overrides both into one dir (legacy layout + test
   isolation). No migration needed: a missing `known/` re-initialises from tracked top-level
   paths; research/denylist/audit logs are advisory and simply start fresh in the new dir.
+  A relative `$XDG_STATE_HOME`/`$XDG_CONFIG_HOME` is now ignored per the XDG spec — honouring
+  one would resolve state relative to CWD (the managed repo) and re-introduce the pollution.
 
 ## [0.4.1] - 2026-06-03
 

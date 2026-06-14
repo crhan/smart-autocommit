@@ -43,3 +43,14 @@ def test_override_collapses_both(monkeypatch, tmp_path):
     assert state.config_dir() == tmp_path / "s"
     assert state.state_dir() == tmp_path / "s"
     assert state.default_config_path() == tmp_path / "s" / "config.json"
+
+
+def test_relative_xdg_is_ignored(monkeypatch):
+    """A relative XDG_*_HOME must be ignored (XDG spec) — else state would resolve
+    relative to CWD (the managed repo) and re-introduce the pollution we fix."""
+    monkeypatch.delenv("SMART_AUTOCOMMIT_STATE", raising=False)
+    monkeypatch.setenv("XDG_CONFIG_HOME", "relative/config")
+    monkeypatch.setenv("XDG_STATE_HOME", "relative/state")
+    home = Path.home()
+    assert state.config_dir() == home / ".config" / "smart-autocommit"
+    assert state.state_dir() == home / ".local" / "state" / "smart-autocommit"
