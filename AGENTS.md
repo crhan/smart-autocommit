@@ -85,6 +85,15 @@ call a real model or network**; keep it that way.
 - **systemd `--user` starts with a minimal PATH** that excludes nvm bin → `bl`/`pi` vanish
   and the engine silently degrades the whole time. The unit template documents adding the
   tool dirs to `Environment=PATH`.
+- **调度器任务(systemd `--user` / launchd)不继承登录 shell 的环境** —— PATH 不继承,
+  自定义的 `XDG_CONFIG_HOME`/`XDG_STATE_HOME` 更不继承。所以被调度的 `sac` 无论安装者
+  shell 里设了什么,都按*默认值*(`~/.config`、`~/.local/state`)解析 config/state。
+  后果:任何写进 unit/plist 的绝对路径(比如 launchd 的 `StandardOutPath` 日志)都必须用
+  这个默认值,且 `install.sh` 的 `mkdir` 必须建这个默认目录 —— **不要**把安装器的 mkdir
+  写成 `${XDG_STATE_HOME:-…}`-aware,否则会建一个任务永远用不到的目录,而任务真正要用的目录
+  始终不存在(launchd 打不开日志 → agent 起不来)。installer-mkdir、plist-path、运行时
+  `state_dir()` 三者必须指向同一个默认路径。自定义 XDG 的用户自己把 `XDG_*` key 手动加进
+  unit/plist(README 和 plist 注释里有说明)。
 - **dry-run REALLY stages then resets.** Don't "optimize" away the `git reset` in the
   dry-run branch — gate 6 and the message need a real staged set, and the reset is what
   leaves the tree untouched.

@@ -78,6 +78,8 @@ sac --all --dry-run             # 预演整批
 
 无人值守定时运行:`./install.sh --service` 按当前系统装好调度器——Linux 用 [`systemd/`](systemd/) 用户 timer,macOS 用 [`launchd/`](launchd/) LaunchAgent,都是每 30 分钟跑 `sac --all`(见 [ARCHITECTURE.md](ARCHITECTURE.md#service-mode))。
 
+> 调度器不会继承你登录 shell 的环境:`PATH`、以及自定义的 `XDG_CONFIG_HOME`/`XDG_STATE_HOME` 都看不到。`PATH` 里要列全 `sac` 和各 provider CLI(`bl`/`pi`);若把 config/state 放在非默认 XDG 目录,得在 unit/plist 里显式加上对应变量,否则任务会去默认的 `~/.config`、`~/.local/state` 找。
+
 ### CI / 脚本
 
 ```sh
