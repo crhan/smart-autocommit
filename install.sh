@@ -90,8 +90,13 @@ install_service_launchd() {
     local la_dir="$HOME/Library/LaunchAgents"
     local dst="$la_dir/$plist"
     run mkdir -p "$la_dir"
-    # state dir for the agent's log (StandardOutPath) must exist before first run
-    run mkdir -p "${XDG_STATE_HOME:-$HOME/.local/state}/smart-autocommit"
+    # state dir for the agent's log (StandardOutPath) must exist before first run —
+    # launchd won't create the parent dir and the job fails to spawn if it's missing.
+    # Hardcode $HOME/.local/state (NOT $XDG_STATE_HOME): the plist's log path is the
+    # rendered __HOME__/.local/state/... and the launchd job can't see the installer's
+    # XDG_STATE_HOME anyway (jobs don't inherit the login shell env), so the engine
+    # falls back to this same default at runtime. All three must point at one dir.
+    run mkdir -p "$HOME/.local/state/smart-autocommit"
     if [ -f "$dst" ]; then
         c_warn "$dst exists — left unchanged (preserving your edits)"
     else

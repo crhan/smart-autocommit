@@ -32,7 +32,11 @@
 
     <!-- launchd's PATH is minimal; list sac plus every provider CLI you configure.
          Defaults cover Homebrew (node/git), ~/.local/bin (sac), ~/.npm-global/bin
-         (an npm-installed bl). Adjust to your install locations. -->
+         (an npm-installed bl). Adjust to your install locations.
+         NOTE: launchd jobs do NOT inherit your login-shell env, so a custom
+         XDG_CONFIG_HOME/XDG_STATE_HOME set in your shell is invisible here — the job
+         uses the defaults (~/.config, ~/.local/state). If you keep config/state
+         elsewhere, add those XDG_* keys to this dict explicitly. -->
     <key>EnvironmentVariables</key>
     <dict>
         <key>PATH</key>
