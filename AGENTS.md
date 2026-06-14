@@ -1,90 +1,78 @@
 # AGENTS.md
 
-The repository-level contract for coding agents working **inside** the
-smart-autocommit source tree. Day-to-day usage is in [README.md](README.md); the
-design rationale is in [ARCHITECTURE.md](ARCHITECTURE.md). This file records the
-**non-obvious traps** — update it when you hit one.
+面向在 smart-autocommit 源码树**内部**工作的编码 agent 的仓库级契约。日常使用见
+[README.md](README.md);设计理念见 [ARCHITECTURE.md](ARCHITECTURE.md)。本文件记录
+**不可从常识推导的坑**——踩到新坑就更新它。
 
-## What this is
+## 这是什么
 
-A smart git auto-commit engine. Deterministic gates decide *what may enter history*;
-the LLM only writes the message and researches unknown paths, and **never blocks a
-commit**. One config manages many repos. Pure stdlib, Python ≥ 3.11, zero runtime deps.
+一个智能 git 自动提交引擎。确定性门禁决定*什么可以进入历史*;LLM 只负责写提交信息、
+研究未知路径,**绝不阻塞 commit**。一份配置纳管多个仓库。纯标准库,Python ≥ 3.11,
+运行时零依赖。
 
-It does **not**: edit `.gitignore` for you, force-push, scan diff *contents* for
-secrets (only filenames), or run as a resident daemon (managed mode is a systemd timer).
+它**不会**:替你改 `.gitignore`、force-push、扫描 diff *内容*找密钥(只看文件名),
+也不作为常驻守护进程运行(纳管模式是一个 systemd timer)。
 
-## Build / test
+## 构建 / 测试
 
 ```sh
-uv sync                                   # set up the venv (Python 3.11)
-uv run pytest -q                          # unit tests + the scenario matrix
-uv run python -m evals.run                # replayable scoreboard (JSONL); the version gate
-uv run python -m compileall -q src evals  # quick syntax sweep
+uv sync                                   # 建好 venv(Python 3.11)
+uv run pytest -q                          # 单测 + 场景矩阵
+uv run python -m evals.run                # 可重放的记分板(JSONL);版本门禁
+uv run python -m compileall -q src evals  # 快速语法扫描
 ```
 
-Validate edited code through `uv run …`, never a globally installed `sac` (it may be a
-different version). The scenario stubs are offline `command` providers — **tests never
-call a real model or network**; keep it that way.
+改过的代码用 `uv run …` 验证,绝不用全局安装的 `sac`(它可能是另一个版本)。场景桩是
+离线的 `command` provider——**测试绝不调用真实模型或网络**;保持这样。
 
-## Hard invariants (don't regress these)
+## 硬不变量(别让它们回退)
 
-- **The LLM never blocks a commit.** Any provider failure must degrade to `None` and let
-  the deterministic path continue. Providers catch their own exceptions; they never raise
-  into the engine. If you add a provider, follow that contract.
-- **Only `--stat`/`--name-status` reach a model.** `message.py` is the *single* place that
-  assembles changes for an LLM, and it must never read a diff body. `test_message.py`
-  asserts the added line content never appears in the prompt — keep that test green.
-  *Exception, documented:* the opt-in `agent` research provider runs a tool-using agent that
-  can read file contents — it is deliberately outside this guarantee (the default `chat`
-  researcher is not). Don't extend the guarantee's wording to claim it covers `agent`.
-- **Unknown paths default to EXCLUDED** — a path not covered by any known-paths prefix
-  (`covered_by_known`, directory-boundary), then researched. Never flip gate 3 to
-  default-include.
-- **`escalating` research degrades to `None`, never a frozen `track`.** When chat says
-  `track` but the agent can't review (missing/timeout/no `DECISION`), the provider returns
-  `None` — *not* chat's unreviewed `track`. The engine records a decision into the research
-  cooldown only when it is non-`None`; returning `track` would freeze an *unverified*
-  judgement and stop the path being re-examined. `None` leaves it unrecorded and retried next
-  run, which is safe because research only ever *suggests*. Don't "helpfully" fall back to the
-  chat verdict on a failed escalation.
-- **Auto-apply (`research.auto_apply`) is opt-in and bounded — don't widen it.** OFF by
-  default (turning it on lets an LLM verdict steer what enters history). Even on: (1) a
-  track-worthy path with sensitive-looking files is HELD for human review, never
-  auto-tracked; (2) an auto-applied `track` approves gate 3 ONLY — it still passes gates
-  1/2/4/6 next run and must never bypass them; (3) it takes effect NEXT run, never the same
-  run it is researched (the default-exclude buffer); (4) the `ignore` auto-denylist lives in
-  repo-EXTERNAL state — never edit the managed repo's `.gitignore`; (5) every applied change
-  is audited (`audit/<repo>.jsonl`). Only a definitive verdict applies — `None` never does.
-- **Push never `--force`s.** Keep `classify_push` distinguishing diverged (error, keep
-  local) from unreachable (warn, retry).
+- **LLM 绝不阻塞 commit。** 任何 provider 失败都必须降级为 `None`,让确定性路径继续。
+  provider 自己捕获异常,绝不向引擎抛出。新增 provider 时遵守这个契约。
+- **只有 `--stat`/`--name-status` 能到达模型。** `message.py` 是*唯一*为 LLM 组装变更的
+  地方,它绝不能读取 diff 正文。`test_message.py` 断言新增行内容绝不出现在 prompt 里——
+  保持这个测试绿色。*已记录的例外:* 选择性开启的 `agent` 研究 provider 会跑一个能读文件
+  内容的工具型 agent——它被刻意排除在这个保证之外(默认的 `chat` 研究器不是)。别把保证的
+  措辞扩展成"覆盖 `agent`"。
+- **未知路径默认 EXCLUDED**——不被任何 known-paths 前缀覆盖(`covered_by_known`,目录边界)
+  的路径先排除,再研究。绝不把 gate 3 翻成 default-include。
+- **`escalating` 研究降级为 `None`,绝不冻结成 `track`。** 当 chat 说 `track` 但 agent 无法
+  复核(缺失/超时/没有 `DECISION`)时,provider 返回 `None`——*不是* chat 那个未经复核的
+  `track`。引擎只在决策非 `None` 时才写入研究冷却;返回 `track` 会冻结一个*未经验证*的判断,
+  让这条路径不再被重新审视。`None` 让它不被记录、下次运行重试,这是安全的,因为研究永远只是
+  *建议*。别在 escalation 失败时"好心地"回退到 chat 的判断。
+- **Auto-apply(`research.auto_apply`)是选择性开启且有界的——别扩大它。** 默认 OFF(打开它
+  就让一个 LLM 判断来左右什么进入历史)。即便打开:(1) 一条值得 track 但含敏感样貌文件的路径
+  会被 HELD 待人工复核,绝不自动 track;(2) 自动应用的 `track` 只批准 gate 3——下次运行它仍要
+  过 gate 1/2/4/6,绝不能绕过;(3) 它在*下次*运行生效,绝不在研究它的同一次运行(default-exclude
+  缓冲);(4) `ignore` 自动 denylist 存在仓库**外部**的 state 里——绝不改纳管仓库的 `.gitignore`;
+  (5) 每次应用的改动都有审计(`audit/<repo>.jsonl`)。只有确定性判断才会应用——`None` 永远不会。
+- **Push 绝不 `--force`。** 保持 `classify_push` 区分 diverged(报错,保留本地)和 unreachable
+  (警告,重试)。
 
-## Conventions
+## 约定
 
-- **stderr for everything human; stdout is sacred** — only `--json` writes to stdout
-  (`_io.emit_json`). Logs go through `_io.log`.
-- **Semantic exit codes** (`_io.py`): 0 ok · 1 a repo failed a gate/commit · 2 usage/config.
-  Raise `SacError(msg, code=…, hint=…)` for fatal user errors; don't `print()+exit`.
-- **Every git command that reads a path goes through `gitcmd.git`** (it bakes in
-  `-c core.quotepath=false`). Never shell out to git directly for path-reading.
-- **Gates are pure given the filesystem** — keep `classify_entry` side-effect-free so it
-  stays unit-testable; staging happens in the engine.
-- **Gate ordering matters**: denylist → nested → unknown → size, per entry. `test_gates.py`
-  pins it.
-- **State lives outside the managed repo** (`state.py`) — don't write engine state into a
-  repo you manage; it would trip its own gate 3 and pollute history.
+- **给人看的一律走 stderr;stdout 是神圣的**——只有 `--json` 写 stdout(`_io.emit_json`)。
+  日志走 `_io.log`。
+- **语义化退出码**(`_io.py`):0 成功 · 1 某仓库未过门禁/提交失败 · 2 用法/配置错误。
+  致命的用户错误抛 `SacError(msg, code=…, hint=…)`;别用 `print()+exit`。
+- **每条读取路径的 git 命令都走 `gitcmd.git`**(它内置了 `-c core.quotepath=false`)。
+  绝不为读路径直接 shell 调 git。
+- **给定文件系统时门禁是纯函数**——保持 `classify_entry` 无副作用,以便可单测;暂存发生在
+  引擎里。
+- **门禁顺序有讲究**:denylist → nested → unknown → size,逐条目执行。`test_gates.py` 钉死它。
+- **state 存在纳管仓库之外**(`state.py`)——别把引擎 state 写进你纳管的仓库;那会触发它自己的
+  gate 3 并污染历史。
 
-## Traps (empirically confirmed)
+## 坑(经验证实的)
 
-- **`pi -p` deadlocks waiting for stdin EOF** → `AgentResearchProvider` passes
-  `stdin=DEVNULL`. Don't remove it.
-- **git escapes non-ASCII paths to octal** without `core.quotepath=false` → would corrupt
-  `top_segment`. Already centralized in `gitcmd.git`.
-- **qwen's OpenAI-compatible endpoint 400s on the `developer` role** for reasoning models →
-  we only send `user`. Don't add system/developer roles to `openai_compat.py`.
-- **systemd `--user` starts with a minimal PATH** that excludes nvm bin → `bl`/`pi` vanish
-  and the engine silently degrades the whole time. The unit template documents adding the
-  tool dirs to `Environment=PATH`.
+- **`pi -p` 会卡死等 stdin EOF** → `AgentResearchProvider` 传 `stdin=DEVNULL`。别删它。
+- **没有 `core.quotepath=false` 时 git 会把非 ASCII 路径转义成八进制** → 会损坏 `top_segment`。
+  已在 `gitcmd.git` 统一处理。
+- **qwen 的 OpenAI 兼容端点对推理模型的 `developer` role 会 400** → 我们只发 `user`。别往
+  `openai_compat.py` 加 system/developer role。
+- **systemd `--user` 启动时 PATH 极简**,不含 nvm bin → `bl`/`pi` 消失,引擎全程静默降级。
+  unit 模板里记录了把工具目录加进 `Environment=PATH`。
 - **调度器任务(systemd `--user` / launchd)不继承登录 shell 的环境** —— PATH 不继承,
   自定义的 `XDG_CONFIG_HOME`/`XDG_STATE_HOME` 更不继承。所以被调度的 `sac` 无论安装者
   shell 里设了什么,都按*默认值*(`~/.config`、`~/.local/state`)解析 config/state。
@@ -94,25 +82,22 @@ call a real model or network**; keep it that way.
   始终不存在(launchd 打不开日志 → agent 起不来)。installer-mkdir、plist-path、运行时
   `state_dir()` 三者必须指向同一个默认路径。自定义 XDG 的用户自己把 `XDG_*` key 手动加进
   unit/plist(README 和 plist 注释里有说明)。
-- **dry-run REALLY stages then resets.** Don't "optimize" away the `git reset` in the
-  dry-run branch — gate 6 and the message need a real staged set, and the reset is what
-  leaves the tree untouched.
-- **`subprocess.run` rejects `input=` and `stdin=` together** — `CommandTextProvider` picks
-  exactly one. Watch for it if you touch that code.
-- **`config.normalize_legacy` must stay pure** (returns a new dict) — the central `defaults`
-  and each repo entry are normalized separately and merged; mutating the input would leak
-  across repos.
-- **CI tool versions: pin them; Action major aliases aren't guaranteed.** `uvx <tool>`
-  floats to the newest release — a fresh ruff rule turned CI red once. ruff is now pinned in
-  `[dependency-groups]` and run via `uv run ruff`, not `uvx`. And when bumping a GitHub
-  Action don't infer `@vN` from `releases/latest`: `astral-sh/setup-uv` ships only a `v6`/`v7`
-  major alias (no `@v8`, just concrete `v8.x` tags). Verify with
-  `gh api repos/<owner>/<repo>/git/ref/tags/vN` before pinning.
+- **dry-run 是真的会暂存再重置。** 别"优化"掉 dry-run 分支里的 `git reset`——gate 6 和提交
+  信息需要一个真实的暂存集,而那个 reset 才是让工作树不被动过的关键。
+- **`subprocess.run` 不接受 `input=` 和 `stdin=` 同时存在**——`CommandTextProvider` 只选其一。
+  动那段代码时小心。
+- **`config.normalize_legacy` 必须保持纯函数**(返回新 dict)——中央 `defaults` 和每个 repo
+  条目分别归一化再合并;改动入参会跨 repo 泄漏。
+- **CI 工具版本:钉死它们;Action 的大版本别名不保证存在。** `uvx <tool>` 会浮动到最新发布——
+  一条新 ruff 规则曾把 CI 搞红过。ruff 现在钉死在 `[dependency-groups]` 里,通过 `uv run ruff`
+  跑,而非 `uvx`。升级 GitHub Action 时别从 `releases/latest` 推断 `@vN`:`astral-sh/setup-uv`
+  只提供 `v6`/`v7` 大版本别名(没有 `@v8`,只有具体的 `v8.x` tag)。钉死前用
+  `gh api repos/<owner>/<repo>/git/ref/tags/vN` 验证。
 
-## Commit / PR
+## 提交 / PR
 
-- Commit per logical unit; precise `git add` (never `git add -A`/`.`). Messages say *what*
-  and *why*, conventional-ish prefixes (`feat:`/`fix:`/`test:`/`docs:`/`refactor:`).
-- `BRIEF.md` is the owner's build brief with host-specific paths — it is gitignored and must
-  not be committed to the public repo. Keep owner/host specifics out of code and docs.
-- Bump `[project] version` + add a CHANGELOG entry for user-facing changes.
+- 按逻辑单元提交;精准 `git add`(绝不 `git add -A`/`.`)。提交信息说清*做了什么*和*为什么*,
+  用类 conventional 前缀(`feat:`/`fix:`/`test:`/`docs:`/`refactor:`)。
+- `BRIEF.md` 是 owner 的构建 brief,含特定主机路径——它已 gitignore,绝不能提交到公开仓库。
+  把 owner/主机相关细节挡在代码和文档之外。
+- 用户可见的改动要 bump `[project] version` 并加一条 CHANGELOG。
