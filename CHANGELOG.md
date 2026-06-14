@@ -6,7 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-_Nothing yet._
+### Fixed
+- **Runtime state no longer lands inside a managed `~/.config` repo.** `state_dir()`
+  defaulted to `~/.config/smart-autocommit`, so managing `~/.config` (or any dotfiles repo
+  containing the sac config) picked up the engine's own churning `locks/`/`known/` on every
+  run — the exact pollution the state module promises to avoid. Config and state are now
+  split by XDG: **config** stays in `$XDG_CONFIG_HOME/smart-autocommit` (`config.json`),
+  **state** moves to `$XDG_STATE_HOME/smart-autocommit` (default `~/.local/state/...`).
+  `$SMART_AUTOCOMMIT_STATE` still overrides both into one dir (legacy layout + test
+  isolation). No migration needed: a missing `known/` re-initialises from tracked top-level
+  paths; research/denylist/audit logs are advisory and simply start fresh in the new dir.
 
 ## [0.4.1] - 2026-06-03
 

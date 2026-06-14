@@ -5,14 +5,21 @@ would itself become a new top-level path that trips its own unknown-path gate on
 the first run, and would pollute the repo's history. Centralising state under one
 ``STATE_DIR`` also makes auditing trivial.
 
-Layout (``STATE_DIR`` defaults to ``~/.config/smart-autocommit``, override with
-``$SMART_AUTOCOMMIT_STATE``)::
+Two locations, both overridable by ``$SMART_AUTOCOMMIT_STATE`` (which collapses
+them into one dir — used by tests and anyone wanting the old single-location
+layout):
 
-    STATE_DIR/
-    ├── config.json                    # central config (defaults + repos[])
-    ├── known/<repo>.txt               # known top-level paths (unknown-path gate baseline)
-    ├── research/<repo>-<YYYYMMDD>.md  # unknown-path research log + track/ignore suggestions
-    └── locks/<repo>.lock              # per-repo flock
+- **config** under ``$XDG_CONFIG_HOME`` (default ``~/.config/smart-autocommit``) —
+  just ``config.json``, editable and safe to commit.
+- **state** under ``$XDG_STATE_HOME`` (default ``~/.local/state/smart-autocommit``)
+  — runtime files that must stay out of any managed repo::
+
+      STATE_DIR/
+      ├── known/<repo>.txt               # known top-level paths (unknown-path gate baseline)
+      ├── research/<repo>-<YYYYMMDD>.md  # unknown-path research log + track/ignore suggestions
+      ├── denylist/<repo>.txt            # auto-applied ignore verdicts
+      ├── audit/<repo>.jsonl             # rollback breadcrumbs for auto-applied changes
+      └── locks/<repo>.lock              # per-repo flock
 """
 
 from __future__ import annotations
@@ -36,7 +43,31 @@ def local_now() -> datetime:
 
 
 def state_dir() -> Path:
-    """Resolved at call time so tests can point ``$SMART_AUTOCOMMIT_STATE`` at tmp."""
+    """Runtime state (known-paths, locks, research, denylist, audit).
+
+    Lives under ``$XDG_STATE_HOME`` (default ``~/.local/state``) — deliberately
+    **not** under the config dir. Otherwise managing ``~/.config`` (or any dotfiles
+    repo that happens to contain the sac config) would pick up the engine's own
+    churning state on every run — the very pollution this module promises to avoid.
+    ``$SMART_AUTOCOMMIT_STATE`` overrides everything (tests point it at a tmpdir;
+    also collapses config+state into one dir for the old single-location layout).
+    Resolved at call time so the env override is honoured per-process.
+    """
+    override = os.environ.get("SMART_AUTOCOMMIT_STATE")
+    if override:
+        return Path(override).expanduser()
+    xdg = os.environ.get("XDG_STATE_HOME")
+    base = Path(xdg).expanduser() if xdg else Path.home() / ".local" / "state"
+    return base / "smart-autocommit"
+
+
+def config_dir() -> Path:
+    """Where ``config.json`` lives — ``$XDG_CONFIG_HOME`` (default ``~/.config``).
+
+    Separate from :func:`state_dir` so config is editable/committable while runtime
+    state stays out of any managed repo. ``$SMART_AUTOCOMMIT_STATE`` overrides (keeps
+    the old single-dir layout and lets tests isolate config + state together).
+    """
     override = os.environ.get("SMART_AUTOCOMMIT_STATE")
     if override:
         return Path(override).expanduser()
@@ -46,7 +77,7 @@ def state_dir() -> Path:
 
 
 def default_config_path() -> Path:
-    return state_dir() / "config.json"
+    return config_dir() / "config.json"
 
 
 def known_paths_file(name: str) -> Path:
@@ -187,6 +218,7 @@ def append_audit(name: str, record: dict, when: datetime | None = None) -> Path:
 __all__ = [
     "local_now",
     "state_dir",
+    "config_dir",
     "default_config_path",
     "known_paths_file",
     "research_log_file",

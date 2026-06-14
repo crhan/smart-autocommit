@@ -163,12 +163,21 @@ real footgun, since systemd `--user` starts with a minimal PATH.
 
 ## 8. State (outside the managed repo)
 
-`STATE_DIR` (default `~/.config/smart-autocommit`, override `$SMART_AUTOCOMMIT_STATE`) holds
-`known/<repo>.txt`, `research/<repo>-<date>.md`, and `locks/<repo>.lock`. State lives
-outside the repo on purpose: a known-paths file *inside* the repo would become a new
-top-level path that trips its own gate 3 on first run, and would pollute the repo's history.
-A per-repo `flock` (non-blocking) makes concurrent timer runs safe — a busy lock is a skip,
-not a failure.
+Config and state live in **separate** XDG locations (both overridable by
+`$SMART_AUTOCOMMIT_STATE`, which collapses them into one dir):
+
+- **config** — `$XDG_CONFIG_HOME/smart-autocommit` (default `~/.config/smart-autocommit`):
+  just `config.json`.
+- **state** — `$XDG_STATE_HOME/smart-autocommit` (default `~/.local/state/smart-autocommit`):
+  `known/<repo>.txt`, `research/<repo>-<date>.md`, `denylist/<repo>.txt`,
+  `audit/<repo>.jsonl`, `locks/<repo>.lock`.
+
+State lives outside the repo on purpose: a known-paths file *inside* the repo would become a
+new top-level path that trips its own gate 3 on first run, and would pollute history. The
+split matters specifically when the managed repo **is** `~/.config` (dotfiles): if state
+shared the config dir, every run would churn `locks/`/`known/` inside the very repo being
+committed. A per-repo `flock` (non-blocking) makes concurrent timer runs safe — a busy lock
+is a skip, not a failure.
 
 ## 9. Pitfalls inherited from the prototype (all handled)
 
