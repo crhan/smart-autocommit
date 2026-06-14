@@ -36,7 +36,7 @@ These were chosen after reading the three sibling CLIs in `~/project`
 | CLI framework | **hand-rolled argv dispatch** (proxyctl style), no argparse/click/typer | the command surface is tiny (`sac`, `sac init`, a handful of flags); a dispatch dict is the "data structure, not control flow" fit, and keeps deps at zero |
 | Config format | **JSON** | the prototype + the live config + two of three siblings use JSON; stdlib `json`; backward-compatible with the existing `~/.config/smart-autocommit/config.json` (zero migration) |
 | LLM backend | **pluggable provider layer** (generic OpenAI-compatible + `bl` + `command` + agent) | BRIEF §6: don't hard-bind a vendor. The prototype hard-coded `bl`/`pi`; this is the headline improvement |
-| Service mode | **systemd `--user` timer** (proxyctl house style: `%h`, linger) | the only sibling with a service model is proxyctl; smart-autocommit's managed mode is a periodic oneshot |
+| Service mode | **systemd `--user` timer** (Linux) / **launchd LaunchAgent** (macOS), installed by `install.sh --service` | managed mode is a periodic oneshot; each OS gets its native scheduler at the same 30-min cadence |
 
 ## 3. Module map
 
@@ -156,10 +156,19 @@ message provider falls back to an OpenAI-compatible provider built from the envi
 - **CI/script**: same commands, `--json` result on stdout, semantic exit code.
 
 The two lifecycles are deliberately different processes, not one resident daemon: in-place
-is a one-shot command; managed-unattended is a **systemd `--user` timer** firing a oneshot
-`sac --all` (templates in [`systemd/`](systemd/)). The unit uses `%h` specifiers and needs
-its `Environment=PATH` to include `~/.local/bin` plus any provider CLIs (`bl`, `pi`) — a
-real footgun, since systemd `--user` starts with a minimal PATH.
+is a one-shot command; managed-unattended is an OS-native scheduler firing a oneshot
+`sac --all`. `install.sh --service` picks the right one:
+
+- **Linux — systemd `--user` timer** (templates in [`systemd/`](systemd/)). Uses `%h`
+  specifiers (no rendering); `OnCalendar=*:0/30`, `Persistent=true`.
+- **macOS — launchd LaunchAgent** (template in [`launchd/`](launchd/)). launchd has no `%h`,
+  so `install.sh` renders `__HOME__` at install time; `StartCalendarInterval` at minute 0/30,
+  and launchd's wake-catch-up stands in for `Persistent`.
+
+Both share the same **PATH footgun**: the scheduler starts with a minimal PATH, so its
+`Environment=PATH` (systemd) / `EnvironmentVariables.PATH` (launchd) must list `~/.local/bin`
+plus any provider CLIs (`bl`, `pi`). For launchd, also `node`/`git` (e.g. Homebrew) since the
+default login PATH isn't inherited.
 
 ## 8. State (outside the managed repo)
 

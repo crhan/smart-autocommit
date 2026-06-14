@@ -56,31 +56,68 @@ else
     c_warn "edit it: set your providers and the repos[] you want managed"
 fi
 
-# ── optional: systemd --user timer (managed mode) ────────────────────────────
-if [ -n "$WITH_SERVICE" ]; then
-    if ! command -v systemctl >/dev/null 2>&1; then
-        c_err "--service needs systemd (systemctl not found)"; exit 1
-    fi
-    UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
-    run mkdir -p "$UNIT_DIR"
+# ── optional: service mode (managed-mode scheduler) ──────────────────────────
+# Linux → systemd --user timer; macOS → launchd LaunchAgent. Same cadence
+# (every 30 min, sac --all), same PATH footgun (list your provider CLIs).
+install_service_systemd() {
+    command -v systemctl >/dev/null 2>&1 || { c_err "--service on Linux needs systemd (systemctl not found)"; exit 1; }
+    local unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+    run mkdir -p "$unit_dir"
     for unit in smart-autocommit.service smart-autocommit.timer; do
-        if [ -f "$UNIT_DIR/$unit" ]; then
-            c_warn "$UNIT_DIR/$unit exists — left unchanged (preserving your edits)"
+        if [ -f "$unit_dir/$unit" ]; then
+            c_warn "$unit_dir/$unit exists — left unchanged (preserving your edits)"
         else
-            run cp "$SCRIPT_DIR/systemd/$unit" "$UNIT_DIR/$unit"
+            run cp "$SCRIPT_DIR/systemd/$unit" "$unit_dir/$unit"
             c_ok "installed $unit"
         fi
     done
     c_warn "the unit's ExecStart runs 'sac --all'; ensure its Environment=PATH includes"
-    c_warn "  $BIN_DIR and any provider CLIs (bl/pi) — edit $UNIT_DIR/smart-autocommit.service"
+    c_warn "  $BIN_DIR and any provider CLIs (bl/pi) — edit $unit_dir/smart-autocommit.service"
     run systemctl --user daemon-reload
     run systemctl --user enable --now smart-autocommit.timer
-    linger="$(loginctl show-user "$(whoami)" -p Linger --value 2>/dev/null || echo no)"
+    local linger; linger="$(loginctl show-user "$(whoami)" -p Linger --value 2>/dev/null || echo no)"
     if [ "$linger" != "yes" ]; then
         c_warn "enable linger so the timer runs while you're logged out:"
         echo "    sudo loginctl enable-linger $(whoami)"
     fi
     c_ok "timer installed — check it with: systemctl --user list-timers smart-autocommit.timer"
+}
+
+install_service_launchd() {
+    command -v launchctl >/dev/null 2>&1 || { c_err "--service on macOS needs launchctl"; exit 1; }
+    local label="com.crhan.smart-autocommit"
+    local plist="$label.plist"
+    local la_dir="$HOME/Library/LaunchAgents"
+    local dst="$la_dir/$plist"
+    run mkdir -p "$la_dir"
+    # state dir for the agent's log (StandardOutPath) must exist before first run
+    run mkdir -p "${XDG_STATE_HOME:-$HOME/.local/state}/smart-autocommit"
+    if [ -f "$dst" ]; then
+        c_warn "$dst exists — left unchanged (preserving your edits)"
+    else
+        c_info "rendering $plist (__HOME__ → $HOME) → $dst"
+        if [ -n "$DRY_RUN" ]; then
+            echo "  [dry-run] sed 's|__HOME__|$HOME|g' $SCRIPT_DIR/launchd/$plist > $dst"
+        else
+            sed "s|__HOME__|$HOME|g" "$SCRIPT_DIR/launchd/$plist" > "$dst"
+        fi
+        c_ok "installed $plist"
+    fi
+    c_warn "the agent's PATH must include $BIN_DIR and any provider CLIs (bl/pi);"
+    c_warn "  launchd starts with a minimal PATH — edit $dst if yours live elsewhere"
+    # reload idempotently (bootout the old instance if present, then bootstrap)
+    run launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true
+    run launchctl bootstrap "gui/$(id -u)" "$dst"
+    c_ok "agent loaded — runs every 30 min on the half hour; trigger now with:"
+    echo "    launchctl kickstart -k gui/$(id -u)/$label"
+}
+
+if [ -n "$WITH_SERVICE" ]; then
+    case "$(uname -s)" in
+        Linux)  install_service_systemd ;;
+        Darwin) install_service_launchd ;;
+        *)      c_err "--service supports Linux (systemd) and macOS (launchd) only"; exit 1 ;;
+    esac
 fi
 
 c_ok "done. Try:  cd <a git repo> && sac --dry-run"

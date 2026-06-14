@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  macOS LaunchAgent for unattended managed-mode runs (the launchd counterpart of
+  systemd/smart-autocommit.timer). `install.sh --service` renders __HOME__ to the
+  installing user's home and drops this into ~/Library/LaunchAgents/.
+
+  launchd has no `%h` specifier (systemd's home shortcut), so the absolute paths
+  below are rendered at install time. Edit PATH for the provider CLIs you use:
+  an `openai` provider needs none extra, `bailian` needs `bl`, `agent` needs `pi`
+  — and launchd starts jobs with a minimal PATH, so anything not listed is unfound.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.crhan.smart-autocommit</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>__HOME__/.local/bin/sac</string>
+        <string>--all</string>
+    </array>
+
+    <!-- Every 30 minutes, on the hour and half hour (matches the systemd timer's
+         OnCalendar=*:0/30). launchd runs a StartCalendarInterval job missed during
+         sleep once on wake ≈ the timer's Persistent=true. -->
+    <key>StartCalendarInterval</key>
+    <array>
+        <dict><key>Minute</key><integer>0</integer></dict>
+        <dict><key>Minute</key><integer>30</integer></dict>
+    </array>
+
+    <!-- launchd's PATH is minimal; list sac plus every provider CLI you configure.
+         Defaults cover Homebrew (node/git), ~/.local/bin (sac), ~/.npm-global/bin
+         (an npm-installed bl). Adjust to your install locations. -->
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>__HOME__/.local/bin:/opt/homebrew/bin:__HOME__/.npm-global/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    </dict>
+
+    <!-- Run on schedule only, not at load (avoid a surprise commit on install/login). -->
+    <key>RunAtLoad</key>
+    <false/>
+
+    <key>StandardOutPath</key>
+    <string>__HOME__/.local/state/smart-autocommit/launchd.log</string>
+    <key>StandardErrorPath</key>
+    <string>__HOME__/.local/state/smart-autocommit/launchd.log</string>
+</dict>
+</plist>

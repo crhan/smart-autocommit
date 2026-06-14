@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **macOS service mode (launchd).** `install.sh --service` now installs a native scheduler
+  per OS: the existing systemd `--user` timer on Linux, and a new launchd LaunchAgent on
+  macOS (template in `launchd/com.crhan.smart-autocommit.plist`). Same cadence (every 30 min,
+  `sac --all`). launchd has no `%h`, so `install.sh` renders `__HOME__` at install time and
+  loads it with `launchctl bootstrap`. Previously `--service` errored out on macOS
+  (`systemctl not found`) — README pointed every macOS user at a Linux-only path.
+
 ### Fixed
 - **Runtime state no longer lands inside a managed `~/.config` repo.** `state_dir()`
   defaulted to `~/.config/smart-autocommit`, so managing `~/.config` (or any dotfiles repo

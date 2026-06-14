@@ -76,7 +76,7 @@ sac --repo dotfiles             # 只处理其中一个
 sac --all --dry-run             # 预演整批
 ```
 
-用 [`systemd/`](systemd/) 里的 systemd 用户 timer 定时运行(见 [ARCHITECTURE.md](ARCHITECTURE.md#service-mode))。
+无人值守定时运行:`./install.sh --service` 按当前系统装好调度器——Linux 用 [`systemd/`](systemd/) 用户 timer,macOS 用 [`launchd/`](launchd/) LaunchAgent,都是每 30 分钟跑 `sac --all`(见 [ARCHITECTURE.md](ARCHITECTURE.md#service-mode))。
 
 ### CI / 脚本
 
