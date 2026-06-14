@@ -17,6 +17,12 @@ jobs:
         with:
           enable-cache: true
           cache-suffix: lint
+      # Catch lockfile drift (e.g. a version bump that forgot to re-commit
+      # uv.lock — the lock pins the project's own version). `uv sync` would
+      # silently re-resolve and hide it, so assert it explicitly. Lock state is
+      # python-version-independent, so this lives once in lint, not the matrix.
+      - name: Assert uv.lock is in sync with pyproject
+        run: uv lock --check
       - name: Sync dependencies
         run: uv sync --dev
       - name: Lint

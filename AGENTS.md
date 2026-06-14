@@ -100,4 +100,6 @@ uv run python -m compileall -q src evals  # 快速语法扫描
   用类 conventional 前缀(`feat:`/`fix:`/`test:`/`docs:`/`refactor:`)。
 - `BRIEF.md` 是 owner 的构建 brief,含特定主机路径——它已 gitignore,绝不能提交到公开仓库。
   把 owner/主机相关细节挡在代码和文档之外。
-- 用户可见的改动要 bump `[project] version` 并加一条 CHANGELOG。
+- 用户可见的改动要 bump `[project] version` 并加一条 CHANGELOG。**bump 版本号会同时改动
+  `uv.lock`**(它钉着本项目自己的 version)——别忘了把 `uv.lock` 一起 commit,否则发布的
+  tag 树里 pyproject 和锁不一致。CI 的 `uv lock --check` 现在会拦这个漂移。
