@@ -1,7 +1,8 @@
 name: Release
 
-# Push a v* tag (e.g. `git tag v0.1.0 && git push origin v0.1.0`) to build
-# and publish to PyPI via Trusted Publishing (OIDC) — no API token is stored.
+# Push a v* tag (e.g. `git tag v0.1.0 && git push origin v0.1.0`) to build,
+# publish to PyPI via Trusted Publishing (OIDC, no API token stored), and then
+# cut a GitHub Release whose notes are the matching CHANGELOG section.
 on:
   push:
     tags: ["v*"]
@@ -37,3 +38,37 @@ jobs:
           path: dist/
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1
+
+  github-release:
+    # Only after PyPI succeeds — a GitHub Release should never claim a version
+    # that didn't actually publish. Notes come from the CHANGELOG so they match
+    # the hand-written entry exactly (no second source of truth to drift).
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write  # create the GitHub Release
+    steps:
+      - uses: actions/checkout@v6
+      - name: Extract this version's CHANGELOG section
+        run: |
+          version="${GITHUB_REF_NAME#v}"          # v0.5.0 -> 0.5.0
+          awk -v ver="$version" '
+            $0 ~ "^## \\[" ver "\\]" { flag=1; next }   # start at "## [0.5.0] - …"
+            flag && /^## \[/         { exit }           # stop at the next "## [" header
+            flag                     { print }
+          ' CHANGELOG.md > RELEASE_NOTES.md
+          # Fall back to a CHANGELOG link if the section is missing/empty so the
+          # release never ships with blank notes.
+          if ! grep -q '[^[:space:]]' RELEASE_NOTES.md; then
+            echo "See [CHANGELOG.md](https://github.com/${GITHUB_REPOSITORY}/blob/main/CHANGELOG.md)." > RELEASE_NOTES.md
+          fi
+          echo '----- release notes -----'
+          cat RELEASE_NOTES.md
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            --title "$GITHUB_REF_NAME" \
+            --notes-file RELEASE_NOTES.md \
+            --verify-tag
