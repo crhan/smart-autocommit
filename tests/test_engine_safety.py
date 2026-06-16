@@ -131,6 +131,41 @@ def test_push_allowlist_blocks_disallowed_host(tmp_path):
     assert result.pushed == "blocked"  # push refused by the allowlist
 
 
+def test_no_changes_retries_pending_push(tmp_path):
+    """A previous push failure may leave HEAD ahead; a later clean run should push it."""
+    remote = tmp_path / "origin.git"
+    subprocess.run(["git", "init", "--bare", "-q", str(remote)], check=True)
+
+    repo = init_repo(tmp_path / "r")
+    _git(repo, "branch", "-M", "main")
+    write(repo, "a.txt", "1\n")
+    commit_all(repo)
+    _git(repo, "remote", "add", "origin", str(remote))
+    _git(repo, "push", "-u", "origin", "main")
+
+    write(repo, "a.txt", "2\n")
+    commit_all(repo, "local ahead")
+
+    settings = build_settings(repo, "retry-push", push=True)
+    result = process_repo(settings, dry_run=False)
+
+    assert result.committed is False
+    assert result.pushed == "ok"
+    remote_head = subprocess.run(
+        ["git", "-C", str(remote), "rev-parse", "main"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    local_head = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "HEAD"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    assert remote_head == local_head
+
+
 def test_registered_repo_keeps_name_as_state_key(tmp_path):
     """Backward compat: a registered repo's state key stays its name (existing known/<name>.txt)."""
     repo = init_repo(tmp_path / "r")

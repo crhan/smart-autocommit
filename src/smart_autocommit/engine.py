@@ -161,7 +161,15 @@ def process_repo(settings: RepoSettings, *, dry_run: bool) -> RepoResult:
         # 6) Commit message + commit + push, scoped to the approved set.
         if not approved:
             res.note = "no changes to commit"
-            _io.log(f"[{name}] no changes to commit")
+            if (
+                not dry_run
+                and settings.push
+                and gitcmd.has_unpushed_commits(settings.path, settings.remote, settings.branch)
+            ):
+                _io.log(f"[{name}] no changes to commit; retrying pending push")
+                _push(settings, res)
+            else:
+                _io.log(f"[{name}] no changes to commit")
         else:
             stat = gitcmd.staged_stat(repo, approved_paths)
             msg, source = message.build_message(

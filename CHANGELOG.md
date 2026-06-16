@@ -8,6 +8,16 @@ All notable changes to this project are documented here. The format follows
 
 _Nothing yet._
 
+## [0.5.1] - 2026-06-16
+
+### Fixed
+- **Push retry path now handles dirty remote output and pending local commits.** `git push`
+  output is decoded with replacement instead of crashing the run on non-UTF-8 bytes, and a
+  later clean run now retries a pending push when `HEAD` is still ahead of the configured
+  remote-tracking branch. This fixes the failure mode where sac committed locally, crashed
+  while reading push output, and then every later timer tick reported "no changes to commit"
+  without pushing the saved commit.
+
 ## [0.5.0] - 2026-06-14
 
 ### Added
@@ -186,7 +196,10 @@ published to PyPI.
   runs a tool-using agent and is documented as outside this guarantee.)
 - All path-reading git commands use `-c core.quotepath=false`; push never `--force`s.
 
-[Unreleased]: https://github.com/crhan/smart-autocommit/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/crhan/smart-autocommit/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/crhan/smart-autocommit/compare/v0.5.0...v0.5.1
+[0.5.0]: https://github.com/crhan/smart-autocommit/compare/v0.4.1...v0.5.0
+[0.4.1]: https://github.com/crhan/smart-autocommit/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/crhan/smart-autocommit/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/crhan/smart-autocommit/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/crhan/smart-autocommit/compare/v0.1.0...v0.2.0

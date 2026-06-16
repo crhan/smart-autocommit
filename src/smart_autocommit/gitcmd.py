@@ -124,6 +124,22 @@ def has_staged_changes(repo: str | Path) -> bool:
     return git_rc(repo, "diff", "--cached", "--quiet") != 0
 
 
+def has_unpushed_commits(repo: str | Path, remote: str, branch: str) -> bool:
+    """Return True when HEAD is ahead of the configured remote-tracking branch.
+
+    This is intentionally local-only. A stale ref may cause a harmless no-op push;
+    a network fetch here would make the "no changes" path depend on the remote.
+    """
+    remote_ref = f"refs/remotes/{remote}/{branch}"
+    if git_rc(repo, "show-ref", "--verify", "--quiet", remote_ref) != 0:
+        return False
+    out = git(repo, "rev-list", "--count", f"{remote_ref}..HEAD", check=False)
+    try:
+        return int(out.strip() or "0") > 0
+    except ValueError:
+        return False
+
+
 def top_segment(rel_path: str) -> str:
     """First path segment: ``a/b/c`` -> ``a``; ``file.json`` -> ``file.json``."""
     return rel_path.strip().rstrip("/").split("/", 1)[0]
@@ -183,13 +199,13 @@ def push(repo: str | Path, remote: str, branch: str, timeout: int = 180) -> tupl
         proc = subprocess.run(
             ["git", "-C", str(repo), "push", remote, branch],
             capture_output=True,
-            text=True,
             timeout=timeout,
         )
     except subprocess.TimeoutExpired:
         # A stalled remote is a transient network condition: keep the local commit, retry.
         return PUSH_UNREACHABLE, f"push timed out after {timeout}s"
-    return classify_push(proc.returncode, proc.stderr), proc.stderr.strip()
+    stderr = proc.stderr.decode("utf-8", "replace").strip()
+    return classify_push(proc.returncode, stderr), stderr
 
 
 __all__ = [
@@ -204,6 +220,7 @@ __all__ = [
     "staged_changes",
     "staged_stat",
     "has_staged_changes",
+    "has_unpushed_commits",
     "top_segment",
     "remote_host",
     "parse_host",

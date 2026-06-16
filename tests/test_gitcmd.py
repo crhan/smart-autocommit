@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 from smart_autocommit import gitcmd
 from smart_autocommit.gitcmd import PUSH_DIVERGED, PUSH_OK, PUSH_REJECTED, PUSH_UNREACHABLE
 
@@ -39,6 +41,18 @@ def test_classify_push_rejected_is_not_diverged():
 def test_classify_push_unreachable():
     assert gitcmd.classify_push(128, "Could not resolve host: example.com") == PUSH_UNREACHABLE
     assert gitcmd.classify_push(1, "Connection timed out") == PUSH_UNREACHABLE
+
+
+def test_push_tolerates_non_utf8_stderr(monkeypatch, tmp_path):
+    def fake_run(*args, **kwargs):
+        return SimpleNamespace(returncode=128, stderr=b"remote: \xffbad output\n")
+
+    monkeypatch.setattr(gitcmd.subprocess, "run", fake_run)
+
+    outcome, stderr = gitcmd.push(tmp_path, "origin", "main")
+
+    assert outcome == PUSH_UNREACHABLE
+    assert "bad output" in stderr
 
 
 def test_parse_host():
